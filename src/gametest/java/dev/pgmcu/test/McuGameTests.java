@@ -195,7 +195,7 @@ public class McuGameTests {
                     helper.assertTrue(port.reset(), "reset refused");
                     step[0] = 1;
                 }
-                helper.assertTrue(screen(port).contains("hello from flash 6"), "console does not show the program's output:\n" + screen(port));
+                helper.assertTrue(screen(port).contains("hello from flash 5"), "console does not show the program's output:\n" + screen(port));
                 helper.assertTrue(port.getInfo().get("model").equals("PGM-T8"), "wrong info");
             } catch (LuaException e) {
                 throw new RuntimeException(e);
@@ -359,6 +359,50 @@ public class McuGameTests {
                 helper.assertTrue(text.contains("modem=modem wireless=true"), "no wireless modem:\n" + text);
             } catch (LuaException e) {
                 throw new RuntimeException(e);
+            }
+        });
+    }
+
+    /** Pulling RST low holds the chip in reset with its pins floating; releasing it reboots the chip. */
+    @GameTest(template = "empty", timeoutTicks = 200_000)
+    public static void resetPinHoldsAndReboots(GameTestHelper helper) throws IOException {
+        var s = build(helper, McuType.T8, """
+                local n = 0
+                if fs.exists("boots") then local h = fs.open("boots", "r") n = tonumber(h.readAll()) h.close() end
+                local h = fs.open("boots", "w") h.write(tostring(n + 1)) h.close()
+                gpio.write(1, true)
+                while true do os.pullEvent() end
+                """);
+        var t = s.type();
+        var rst = new VoltageSourceCoupling[1];
+        var step = new int[1];
+        helper.succeedWhen(() -> {
+            if (powerUp(helper, s, 12f)) {
+                // RST tied to GND through 1 Ω: switched "off" later by raising the resistance.
+                var c = s.circuit();
+                rst[0] = new VoltageSourceCoupling(c.pins[t.rstPin() - 1], c.pins[t.gndPin() - 1], 1e7f, 0f);
+                c.pins[0].getNetwork().addNode(rst[0]);
+            }
+            var boots = readFile(helper, s.chip(), "boots");
+            switch (step[0]) {
+                case 0 -> {
+                    // Running normally: RST floats high on its internal pull-up.
+                    helper.assertTrue("1".equals(boots), "chip has not booted once yet: " + boots);
+                    helper.assertTrue(s.v(t.rstPin()) > 11, "RST not pulled up: " + s.v(t.rstPin()));
+                    helper.assertTrue(s.v(t.pinOfGpio(1)) > 11, "GPIO1 not high");
+                    rst[0].setResistance(1f); // press reset
+                    step[0] = 1;
+                    helper.fail("pressed reset");
+                }
+                case 1 -> {
+                    helper.assertTrue(s.placed().get(SocketComponent.STATE) == SocketComponent.STATE_RESET,
+                            "chip not held in reset, state " + s.placed().get(SocketComponent.STATE));
+                    helper.assertTrue(s.circuit().high[0].getResistance() == SocketCircuit.OPEN, "GPIO1 still driven in reset");
+                    rst[0].setResistance(1e7f); // release reset
+                    step[0] = 2;
+                    helper.fail("released reset");
+                }
+                default -> helper.assertTrue("2".equals(boots), "chip did not reboot after reset: " + boots);
             }
         });
     }

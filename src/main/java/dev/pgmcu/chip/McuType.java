@@ -8,8 +8,8 @@ import java.util.List;
  * The microcontroller models. There are two packages (DIP-8 and DIP-16), each with a basic and an upgraded part.
  * A chip fits any socket with its pin count.
  * <p>
- * Pin layout follows the classic 74xx convention: pins are numbered counter-clockwise starting at the
- * top-left, the last pin of the left row is GND and the very last pin is VCC.
+ * Pin layout: pins are numbered counter-clockwise starting at the top-left. Pin 1 is RST (active low, with an
+ * internal pull-up), the last pin of the left row is GND and the very last pin is VCC (the 74xx convention).
  * Every other pin is a general-purpose I/O pin, numbered GPIO 1..n in physical pin order.
  */
 public enum McuType {
@@ -45,7 +45,7 @@ public enum McuType {
         this.id = id;
         this.model = model;
         this.pinCount = pinCount;
-        this.gpioCount = pinCount - 2;
+        this.gpioCount = pinCount - 3;
         this.flashSize = flashSize;
         this.minVoltage = minVoltage;
         this.ratedVoltage = ratedVoltage;
@@ -56,7 +56,7 @@ public enum McuType {
         gpioToPin = new int[gpioCount];
         int gpio = 0;
         for (int pin = 1; pin <= pinCount; pin++) {
-            if (pin == gndPin() || pin == vccPin()) continue;
+            if (pin == rstPin() || pin == gndPin() || pin == vccPin()) continue;
             gpioToPin[gpio++] = pin;
         }
     }
@@ -69,6 +69,11 @@ public enum McuType {
     /** Whether a GPIO has a DAC ({@code gpio.analogWrite}). */
     public boolean hasDac(int gpio) {
         return pinCount == 16 && gpio >= 7 && gpio <= 10;
+    }
+
+    /** Physical pin (1-based) of the active-low reset input. */
+    public int rstPin() {
+        return 1;
     }
 
     /** Physical pin (1-based) that is ground. */
@@ -86,7 +91,7 @@ public enum McuType {
         return gpioToPin[gpio - 1];
     }
 
-    /** GPIO number (1-based) of a physical pin, or -1 when the pin is a supply pin. */
+    /** GPIO number (1-based) of a physical pin, or -1 for RST and the supply pins. */
     public int gpioOfPin(int pin) {
         for (int i = 0; i < gpioToPin.length; i++) {
             if (gpioToPin[i] == pin) return i + 1;

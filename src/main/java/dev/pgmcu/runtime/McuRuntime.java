@@ -45,7 +45,7 @@ public final class McuRuntime {
     public static final String RUN_FILE = ".mcuremote/run.lua";
 
     public enum State {
-        UNPOWERED, HALTED, RUNNING, BURNT;
+        UNPOWERED, RESET, HALTED, RUNNING, BURNT;
 
         public String luaName() {
             return name().toLowerCase(java.util.Locale.ROOT);
@@ -64,6 +64,10 @@ public final class McuRuntime {
 
     private boolean powered;
     private boolean halted;
+    /** RST pin is pulled low: the chip is held in reset. */
+    private boolean inReset;
+    /** Power came up or RST was released: start the computer as soon as it is fully off. */
+    private boolean startPending;
     private int overVoltageTicks;
     private boolean burnt;
 
@@ -107,6 +111,7 @@ public final class McuRuntime {
     public State state() {
         if (burnt) return State.BURNT;
         if (!powered) return State.UNPOWERED;
+        if (inReset) return State.RESET;
         return computer.isOn() ? State.RUNNING : State.HALTED;
     }
 
@@ -145,10 +150,30 @@ public final class McuRuntime {
         // Brown-out detection, with a little hysteresis.
         boolean wasPowered = powered;
         powered = !burnt && (powered ? vcc >= type.minVoltage * 0.9 : vcc >= type.minVoltage);
-        if (powered && !wasPowered) {
-            if (!halted) computer.turnOn();
-        } else if (!powered && computer.isOn()) {
-            computer.shutdown();
+
+        // RST: active low Schmitt input, like the GPIOs. Releasing it reboots the chip (and clears a debugger halt).
+        boolean wasInReset = inReset;
+        if (circuit != null && powered) {
+            double rst = circuit.pins[type.rstPin() - 1].getVoltage() - gnd;
+            inReset = inReset ? rst < 0.6 * vcc : rst < 0.4 * vcc;
+        } else {
+            inReset = false;
+        }
+        if (wasInReset && !inReset) halted = false;
+
+        boolean shouldRun = powered && !inReset;
+        boolean couldRun = wasPowered && !wasInReset;
+        if (shouldRun && !couldRun) {
+            startPending = !halted;
+        } else if (!shouldRun) {
+            startPending = false;
+            // Also catches a start/reset request from the debug port while held in reset.
+            if (computer.isOn()) computer.shutdown();
+        }
+        // CC ignores turnOn() while a shutdown is still in progress (a short RST pulse), so wait for it.
+        if (startPending && !computer.isOn()) {
+            computer.turnOn();
+            startPending = false;
         }
 
         // Inputs.
@@ -174,7 +199,8 @@ public final class McuRuntime {
 
     private void apply(SocketCircuit circuit, double vcc) {
         SocketCircuit.set(circuit.supply, burnt ? SocketCircuit.OPEN : type.supplyResistance);
-        boolean active = powered && computer.isOn();
+        SocketCircuit.set(circuit.resetPullUp, burnt ? SocketCircuit.OPEN : R_PULL);
+        boolean active = powered && !inReset && computer.isOn();
         for (int g = 1; g <= type.gpioCount; g++) {
             double high = SocketCircuit.OPEN, low = SocketCircuit.OPEN;
             if (active) {
@@ -210,6 +236,7 @@ public final class McuRuntime {
     static void release(PlacedComponent placed) {
         if (!(placed.customData instanceof SocketCircuit circuit)) return;
         SocketCircuit.set(circuit.supply, SocketCircuit.OPEN);
+        SocketCircuit.set(circuit.resetPullUp, SocketCircuit.OPEN);
         for (var wire : circuit.high) SocketCircuit.set(wire, SocketCircuit.OPEN);
         for (var wire : circuit.low) SocketCircuit.set(wire, SocketCircuit.OPEN);
     }
@@ -233,18 +260,18 @@ public final class McuRuntime {
         computer.shutdown();
     }
 
-    /** @return Whether the chip is now starting (false when unpowered or burnt). */
+    /** @return Whether the chip is now starting (false when unpowered, burnt or held in reset). */
     boolean start() {
         halted = false;
-        if (!powered) return false;
+        if (!powered || inReset) return false;
         computer.turnOn();
         return true;
     }
 
-    /** @return Whether the chip is now rebooting (false when unpowered or burnt). */
+    /** @return Whether the chip is now rebooting (false when unpowered, burnt or held in reset). */
     boolean reset() {
         halted = false;
-        if (!powered) return false;
+        if (!powered || inReset) return false;
         if (computer.isOn()) computer.reboot();
         else computer.turnOn();
         return true;

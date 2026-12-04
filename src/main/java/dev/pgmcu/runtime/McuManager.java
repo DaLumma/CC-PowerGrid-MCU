@@ -135,6 +135,7 @@ public final class McuManager {
             case BURNT -> SocketComponent.STATE_BURNT;
             case RUNNING -> SocketComponent.STATE_RUNNING;
             case UNPOWERED -> SocketComponent.STATE_UNPOWERED;
+            case RESET -> SocketComponent.STATE_RESET;
             case HALTED -> SocketComponent.STATE_IDLE;
         };
         updateDisplay(placed, state, chip.getType().ordinal() + 1);

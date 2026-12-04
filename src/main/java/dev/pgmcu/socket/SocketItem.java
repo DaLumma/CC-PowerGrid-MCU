@@ -26,7 +26,7 @@ public class SocketItem extends Item implements IHaveElectricProperties {
     public void appendProperties(ItemStack stack, Player player, List<Component> tooltip) {
         var layout = McuType.basePart(pins);
         Stats.line(tooltip, "pgmcu.tooltip.pinout",
-                Component.translatable("pgmcu.tooltip.pinout.value", layout.gndPin(), layout.vccPin()), ChatFormatting.DARK_AQUA);
+                Component.translatable("pgmcu.tooltip.pinout.value", layout.rstPin(), layout.gndPin(), layout.vccPin()), ChatFormatting.DARK_AQUA);
         Stats.line(tooltip, "pgmcu.tooltip.fits", Arrays.stream(McuType.values())
                 .filter(t -> t.pinCount == pins).map(t -> t.model).collect(Collectors.joining(", ")), ChatFormatting.GOLD);
     }

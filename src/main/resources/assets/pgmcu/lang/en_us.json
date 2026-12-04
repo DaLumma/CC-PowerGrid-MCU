@@ -45,7 +45,7 @@
   "pgmcu.tooltip.modem.wireless": "Wireless Modem",
   "pgmcu.tooltip.modem.ender": "Ender Modem",
   "pgmcu.tooltip.pinout": "Pinout:",
-  "pgmcu.tooltip.pinout.value": "GND on pin %s, VCC on pin %s",
+  "pgmcu.tooltip.pinout.value": "RST on pin %s, GND on pin %s, VCC on pin %s",
   "pgmcu.tooltip.fits": "Fits:",
   "pgmcu.message.socket_occupied": "This socket already holds a chip",
   "pgmcu.message.wrong_socket": "The %s needs a DIP-%s socket, this one is DIP-%s",
@@ -57,5 +57,6 @@
   "pgmcu.goggles.burnt": "Burnt out",
   "pgmcu.goggles.hint": "Sneak + use with an empty hand to remove the chip",
   "pgmcu.component.property.socket_state": "State",
-  "pgmcu.component.property.socket_chip": "Chip"
+  "pgmcu.component.property.socket_chip": "Chip",
+  "pgmcu.goggles.reset": "Held in reset (RST low)"
 }

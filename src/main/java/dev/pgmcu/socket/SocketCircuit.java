@@ -19,12 +19,15 @@ public final class SocketCircuit {
     public final FloatingNode[] pins;
     /** Quiescent supply draw between VCC and GND. */
     public final ElectricWire supply;
+    /** The RST pin's internal pull-up to VCC. */
+    public final ElectricWire resetPullUp;
     public final ElectricWire[] high;
     public final ElectricWire[] low;
 
-    public SocketCircuit(FloatingNode[] pins, ElectricWire supply, ElectricWire[] high, ElectricWire[] low) {
+    public SocketCircuit(FloatingNode[] pins, ElectricWire supply, ElectricWire resetPullUp, ElectricWire[] high, ElectricWire[] low) {
         this.pins = pins;
         this.supply = supply;
+        this.resetPullUp = resetPullUp;
         this.high = high;
         this.low = low;
     }

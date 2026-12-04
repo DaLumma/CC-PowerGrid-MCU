@@ -188,6 +188,7 @@ public class GpioApi implements ILuaAPI {
         info.put("model", type.model);
         info.put("pins", type.pinCount);
         info.put("gpio", type.gpioCount);
+        info.put("resetPin", type.rstPin());
         info.put("adc", type.adcPins());
         info.put("dac", type.dacPins());
         info.put("modem", type.modem.name().toLowerCase(java.util.Locale.ROOT));

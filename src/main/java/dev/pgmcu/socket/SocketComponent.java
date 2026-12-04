@@ -51,9 +51,10 @@ public class SocketComponent extends OrientableComponent implements IInteractabl
     public static final int STATE_RUNNING = 2;
     public static final int STATE_BURNT = 3;
     public static final int STATE_UNPOWERED = 4;
+    public static final int STATE_RESET = 5;
 
     /** Display-only state; the server corrects it every tick. */
-    public static final IntProperty STATE = new IntProperty(PgMcu.MOD_ID, "socket_state", STATE_EMPTY, 0, 4).hidden().unsafe().cast();
+    public static final IntProperty STATE = new IntProperty(PgMcu.MOD_ID, "socket_state", STATE_EMPTY, 0, 5).hidden().unsafe().cast();
     /** Display-only: which chip is plugged in (index into {@link McuType#values()} + 1). */
     public static final IntProperty CHIP = new IntProperty(PgMcu.MOD_ID, "socket_chip", 0, 0, 16).hidden().unsafe().cast();
 
@@ -88,7 +89,10 @@ public class SocketComponent extends OrientableComponent implements IInteractabl
                 y = pins - pin;
             }
             String name, shortName;
-            if (pin == type.gndPin()) {
+            if (pin == type.rstPin()) {
+                name = "Pin " + pin + ": RST (active low)";
+                shortName = "R";
+            } else if (pin == type.gndPin()) {
                 name = "Pin " + pin + ": GND";
                 shortName = "G";
             } else if (pin == type.vccPin()) {
@@ -128,6 +132,8 @@ public class SocketComponent extends OrientableComponent implements IInteractabl
 
         var supply = builder.connect((float) SocketCircuit.OPEN, vcc, gnd);
         placed.add(supply);
+        var resetPullUp = builder.connect((float) SocketCircuit.OPEN, nodes[layout.rstPin() - 1], vcc);
+        placed.add(resetPullUp);
         var high = new ElectricWire[layout.gpioCount];
         var low = new ElectricWire[layout.gpioCount];
         for (int g = 1; g <= layout.gpioCount; g++) {
@@ -137,7 +143,7 @@ public class SocketComponent extends OrientableComponent implements IInteractabl
             placed.add(high[g - 1]);
             placed.add(low[g - 1]);
         }
-        placed.customData = new SocketCircuit(nodes, supply, high, low);
+        placed.customData = new SocketCircuit(nodes, supply, resetPullUp, high, low);
     }
 
     @Override
@@ -218,6 +224,7 @@ public class SocketComponent extends OrientableComponent implements IInteractabl
             case STATE_RUNNING -> Component.translatable("pgmcu.goggles.running").withStyle(ChatFormatting.GREEN);
             case STATE_BURNT -> Component.translatable("pgmcu.goggles.burnt").withStyle(ChatFormatting.RED);
             case STATE_UNPOWERED -> Component.translatable("pgmcu.goggles.unpowered", chipType.minVoltage).withStyle(ChatFormatting.GOLD);
+            case STATE_RESET -> Component.translatable("pgmcu.goggles.reset").withStyle(ChatFormatting.GOLD);
             default -> Component.translatable("pgmcu.goggles.idle").withStyle(ChatFormatting.GRAY);
         };
         tooltip.add(indent(status));
