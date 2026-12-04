@@ -76,14 +76,7 @@ Wire a button to GND for a reset button, or drive RST from another circuit as a 
 | `mcuremote label [name]` | Show or set the label (the chip item's name) |
 | `mcuremote -s <side> ...` | Pick a port when several are attached |
 
-The debug port is a normal peripheral of type **`microcontroller`**, so your own programs can use it too. Its methods:
-
-* **Status:** `getState()`, `getInfo()`, `getID()`, `getLabel()`, `setLabel()`, `getSupply()`, `hasChip()`
-* **Control:** `reset()`, `halt()`, `start()`, `terminate()`, `run(code)`
-* **Console:** `getTerminal()`, which returns blit lines; `keyDown()`, `keyUp()`, `charTyped()`, `paste()`
-* **Flash files:** `list()`, `read()`, `write()`, `delete()`, `makeDir()`, `exists()`, `isDir()`, `getFreeSpace()`, `getCapacity()`
-
-It also queues two events: `mcu_terminal` and `mcu_state`.
+The debug port is also a normal peripheral of type **`microcontroller`**, so your own programs can use it. See [Debug port peripheral](#debug-port-peripheral-microcontroller) below.
 
 ## Electrical model
 
@@ -100,26 +93,150 @@ Reads return the value measured in the last game tick, and writes take effect on
 
 There is no PWM. Power Grid's simulation steps once per game tick, so a switched PWM signal could only reach 10 Hz. The DAC gives you the voltage you'd get from filtering a PWM signal.
 
-## Lua API: `gpio`
+## Lua API
 
-The `gpio` API exists only on microcontrollers, as a global.
+A chip runs ordinary CraftOS, so `os`, `fs`, `term`, `textutils`, `peripheral` and the rest are all there. On a T8W or S16E, `rednet` reaches the built-in modem on side `"back"`. On top of that, the mod adds two things:
 
-| Function | Description |
+* the **`gpio`** API, which exists only on microcontrollers
+* the **`microcontroller`** peripheral (the debug port), which computers next to the board use to control a chip
+
+### `gpio` (on the chip)
+
+Pins are given by **GPIO number** (`1` … `gpio.count()`), not physical pin number. See [Pinout](#pinout). All functions throw an error for a pin number out of range.
+
+#### `gpio.count()`
+Returns the number of GPIO pins: `5` on the T8 and T8W, `13` on the S16 and S16E.
+
+#### `gpio.mode(pin, mode)`
+Sets a pin's mode. `mode` is one of:
+
+| Mode | Pin behaviour |
 |---|---|
-| `gpio.count()` | Number of GPIO pins. |
-| `gpio.mode(pin, mode)` | `"input"`, `"input_pullup"`, `"input_pulldown"`, `"output"` or `"analog"` (DAC pins). |
-| `gpio.getMode(pin)` | Current mode. |
-| `gpio.write(pin, value)` | Drive high/low (`true`/`false` or a number, where non-zero means high). Switches the pin to output. |
-| `gpio.toggle(pin)` | Invert an output; returns the new level. |
-| `gpio.read(pin)` | Digital level actually on the pin, in any mode. |
-| `gpio.analogRead(pin)` | Pin voltage relative to GND, in volts (ADC pins). |
-| `gpio.analogWrite(pin, volts)` | Output a voltage (DAC pins). Switches the pin to analog. |
-| `gpio.supply()` | Supply voltage VCC−GND. |
-| `gpio.info()` | `{ model, pins, gpio, resetPin, adc = {...}, dac = {...}, modem, flash, minVoltage, ratedVoltage, maxVoltage }` |
+| `"input"` | High-impedance input (the default) |
+| `"input_pullup"` | Input with a 20 kΩ resistor to VCC |
+| `"input_pulldown"` | Input with a 20 kΩ resistor to GND |
+| `"output"` | Push-pull digital output. It starts low. |
+| `"analog"` | DAC output, DAC pins only. It starts at 0 V. |
 
-**Event:** `"gpio", pin, level` is queued whenever a pin in an input mode changes its digital level.
+Errors on an unknown mode, or on `"analog"` for a pin without a DAC. Setting the mode a pin already has changes nothing. Switching to a different mode resets the output level.
 
-All pins reset to `input` whenever the chip boots or shuts down. See [`examples/`](examples).
+#### `gpio.getMode(pin)`
+Returns the pin's current mode as one of the strings above.
+
+#### `gpio.write(pin, value)`
+Drives the pin high or low and switches it to `"output"`. `value` is a boolean or a number, where any non-zero number means high. A high pin is connected to VCC and a low one to GND, each through 25 Ω.
+
+#### `gpio.toggle(pin)`
+Inverts an output pin and returns the new level (`true` = high). A pin that isn't an output becomes an output driven high.
+
+#### `gpio.read(pin)`
+Returns the digital level actually on the pin (`true` = high). It works in any mode, so an output pin read back shows whether a load is pulling it down. The input is a Schmitt trigger: it switches to high above 60 % of the supply voltage and back to low below 40 %.
+
+#### `gpio.analogRead(pin)`
+Returns the pin's voltage relative to the chip's GND pin, in volts. Only on pins with an ADC: GPIO 1–2 on the T8/T8W, GPIO 1–6 on the S16/S16E. Errors on other pins.
+
+#### `gpio.analogWrite(pin, volts)`
+Outputs a voltage from the pin's DAC and switches the pin to `"analog"`. Only on pins with a DAC: GPIO 7–10 on the S16/S16E (the T8 and T8W have none). The output is limited to 0 V … supply voltage, behind 25 Ω. Errors on other pins or on a value that isn't a number.
+
+#### `gpio.supply()`
+Returns the chip's supply voltage (VCC − GND), in volts.
+
+#### `gpio.info()`
+Returns a table describing the chip:
+
+```lua
+{
+  model = "PGM-S16", pins = 16, gpio = 13, resetPin = 1,
+  adc = { 1, 2, 3, 4, 5, 6 }, dac = { 7, 8, 9, 10 },
+  modem = "none",            -- "none", "wireless" or "ender"
+  flash = 65536,             -- bytes
+  minVoltage = 3, ratedVoltage = 24, maxVoltage = 30,
+}
+```
+
+#### Event: `gpio`
+`"gpio", pin, level` is queued when a pin in an **input mode** changes its digital level. `level` is a boolean.
+
+```lua
+gpio.mode(2, "input_pullup")
+while true do
+  local _, pin, level = os.pullEvent("gpio")
+  print("GPIO " .. pin .. " is now " .. (level and "high" or "low"))
+end
+```
+
+#### Timing and reset
+* **Reads** return what was measured during the last game tick.
+* **Writes** reach the circuit on the next game tick.
+* **Boot and shutdown:** all pins go back to `"input"` whenever the chip boots or shuts down. That covers power loss, the RST pin, `os.reboot()` and `mcuremote reset`.
+
+### Debug port peripheral (`microcontroller`)
+
+A computer touching the circuit board face that a socket's arrow points at sees a `microcontroller` peripheral. A wired modem on that face works too. Every computer also has the `mcuremote` program, which is a front-end for this peripheral.
+
+```lua
+local mcu = peripheral.find("microcontroller")
+mcu.write("startup.lua", "gpio.write(1, true)")
+mcu.reset()
+```
+
+Methods error with `"No microcontroller in the socket"` when the socket is empty. Methods that only need status, such as `getState()` and `hasChip()`, work on an empty socket.
+
+#### Status
+
+| Method | Returns |
+|---|---|
+| `hasChip()` | `true` if a chip is plugged in |
+| `getState()` | `"empty"`, `"unpowered"`, `"reset"` (RST held low), `"halted"`, `"running"` or `"burnt"` |
+| `getInfo()` | `gpio.info()`'s table, plus `id`, `label`, `state` and `supply` |
+| `getID()` | The chip's computer ID |
+| `getLabel()` | The chip's label, or `nil` |
+| `setLabel([label])` | Sets the label, which is also the item's name. `nil` or `""` clears it. |
+| `getSupply()` | Supply voltage in volts |
+
+#### Control
+
+| Method | Effect |
+|---|---|
+| `reset()` | Reboots the chip, or starts it if halted. Returns `false` if it can't run (no power, burnt, or RST held low). |
+| `halt()` | Stops the chip until `start()`, `reset()` or the RST pin is released |
+| `start()` | Starts a halted chip. Returns `false` if it can't run. |
+| `terminate()` | Sends `terminate` (Ctrl+T) to the chip's program |
+| `run(code)` | Reboots the chip and runs `code` once instead of `startup.lua`, then leaves the chip at its shell prompt. Returns `false` if it can't run. |
+
+#### Console
+
+| Method | Effect |
+|---|---|
+| `getTerminal()` | Returns the chip's screen: `{ width, height, cursorX, cursorY, cursorBlink, text = {...}, textColour = {...}, backgroundColour = {...} }`. Each list holds one string per line, ready for `term.blit`. |
+| `keyDown(key [, repeat])` | Presses a key (a `keys.*` code) on the chip |
+| `keyUp(key)` | Releases a key |
+| `charTyped(text)` | Types characters |
+| `paste(text)` | Pastes text |
+
+#### Flash files
+
+Paths are relative to the chip's root drive and can't leave it.
+
+| Method | Effect |
+|---|---|
+| `list([dir])` | Sorted names in a directory |
+| `exists(path)`, `isDir(path)` | Booleans |
+| `read(path)` | File contents as a string, or `nil` if there is no such file |
+| `write(path, data)` | Writes a file, creating parent directories |
+| `delete(path)`, `makeDir(path)` | Deletes a file or directory, or creates a directory |
+| `getFreeSpace()`, `getCapacity()` | Bytes free, and the flash size in bytes |
+
+#### Events (on the attached computer)
+
+| Event | When |
+|---|---|
+| `"mcu_terminal", name` | The chip's screen changed |
+| `"mcu_state", name, state` | The chip's state changed (same values as `getState()`) |
+
+`name` is the peripheral's name, for example `"left"` or `"microcontroller_0"`.
+
+See [`examples/`](examples) for complete programs.
 
 ## Recipes
 
