@@ -5,3 +5,5 @@ runs/
 out/
 .idea/
 *.iml
+/*.zip
+/*.jar
