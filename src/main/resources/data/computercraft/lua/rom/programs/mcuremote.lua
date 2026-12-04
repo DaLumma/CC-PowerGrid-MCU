@@ -144,10 +144,7 @@ local function repl()
         elseif name == "paste" then
             pcall(mcu.paste, event[2])
         elseif (name == "mcu_terminal" or name == "mcu_state") and event[2] == side then
-            if name == "mcu_state" then
-                local ok, newInfo = pcall(mcu.getInfo)
-                if ok then info = newInfo end
-            end
+            -- Only non-blocking peripheral calls in this loop: a main-thread call would make CC drop keystrokes.
             draw()
         elseif name == "peripheral_detach" and event[2] == side then
             term.setCursorBlink(false)

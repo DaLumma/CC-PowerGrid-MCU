@@ -290,6 +290,61 @@ public class McuGameTests {
         });
     }
 
+    /** The mcuremote console is interactive: keystrokes typed on the computer reach the chip's shell. */
+    @GameTest(template = "empty", timeoutTicks = 200_000) // the test server ticks much faster than real time
+    public static void mcuremoteConsoleIsInteractive(GameTestHelper helper) throws IOException {
+        var s = build(helper, McuType.T8, null);
+        var level = helper.getLevel();
+        var side = ((SocketComponent) s.placed().component).facing(s.placed(), s.be().getBlockState());
+        var computerPos = s.be().getBlockPos().relative(side);
+        level.setBlockAndUpdate(computerPos, dan200.computercraft.shared.ModRegistry.Blocks.COMPUTER_NORMAL.get().defaultBlockState());
+        var computerBe = (dan200.computercraft.shared.computer.blocks.AbstractComputerBlockEntity) level.getBlockEntity(computerPos);
+        var computer = computerBe.createServerComputer();
+        var disk = dan200.computercraft.api.ComputerCraftAPI.createSaveDirMount(level.getServer(), "computer/" + computer.getID(), 1_000_000);
+        try (var ch = disk.openFile("startup.lua", Set.of(StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING))) {
+            ch.write(ByteBuffer.wrap("""
+                    while not peripheral.find("microcontroller") or peripheral.find("microcontroller").getState() ~= "running" do sleep(0.1) end
+                    sleep(0.5) -- let the chip reach its shell prompt
+                    local f = fs.open("ready", "w") f.close()
+                    shell.run("mcuremote")
+                    """.getBytes(StandardCharsets.UTF_8)));
+        }
+        var typed = new boolean[1];
+        var readyAt = new long[1];
+        helper.succeedWhen(() -> {
+            powerUp(helper, s, 12f);
+            if (!computer.isOn()) computer.turnOn();
+            computer.keepAlive();
+            boolean ready;
+            try {
+                ready = disk.exists("ready");
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+            helper.assertTrue(ready, "computer not in mcuremote yet");
+            // Give mcuremote a moment (real time: CC runs Lua on its own threads) to open the console, then type.
+            if (readyAt[0] == 0) readyAt[0] = System.currentTimeMillis();
+            helper.assertTrue(System.currentTimeMillis() - readyAt[0] > 1500, "waiting for the console to open");
+            if (!typed[0]) {
+                // Type "id" + Enter on the *computer*, as a player would: key and char events, back to back.
+                for (char c : "id".toCharArray()) {
+                    computer.queueEvent("key", new Object[]{(int) Character.toUpperCase(c), false});
+                    computer.queueEvent("char", new Object[]{String.valueOf(c)});
+                    computer.queueEvent("key_up", new Object[]{(int) Character.toUpperCase(c)});
+                }
+                computer.queueEvent("key", new Object[]{257, false}); // keys.enter
+                computer.queueEvent("key_up", new Object[]{257});
+                typed[0] = true;
+            }
+            try {
+                var text = screen(debugPort(helper, s));
+                helper.assertTrue(text.contains("This is computer #"), "typed command did not run on the chip:\n" + text);
+            } catch (LuaException e) {
+                throw new RuntimeException(e);
+            }
+        });
+    }
+
     /** The T8W has a wireless modem on its back. */
     @GameTest(template = "empty", timeoutTicks = 6000)
     public static void t8wHasWirelessModem(GameTestHelper helper) throws IOException {

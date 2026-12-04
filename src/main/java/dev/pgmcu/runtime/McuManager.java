@@ -173,6 +173,15 @@ public final class McuManager {
         peripherals.add(peripheral);
     }
 
+    /** Refresh the chip that each attached debug port talks to. */
+    private void refreshPeripherals() {
+        for (var peripheral : peripherals) {
+            var socket = findSocket(peripheral.pos, peripheral.side);
+            peripheral.socketPresent = socket != null;
+            peripheral.current = socket == null ? null : socket.runtime();
+        }
+    }
+
     void peripheralDetached(McuDebugPeripheral peripheral) {
         peripherals.remove(peripheral);
     }
@@ -220,6 +229,7 @@ public final class McuManager {
             }
         }
 
+        refreshPeripherals();
         notifyPeripherals();
         if (now % SCAN_INTERVAL == 0) scanOrphans();
     }

@@ -43,6 +43,14 @@ public final class McuDebugPeripheral implements IPeripheral {
     }
     final Set<IComputerAccess> computers = new CopyOnWriteArraySet<>();
 
+    /**
+     * The chip behind this port, refreshed by the server every tick. The console methods use it so they can run
+     * straight on the computer thread: a main-thread call makes the caller wait a tick, and CC drops the events
+     * (keystrokes!) that arrive meanwhile.
+     */
+    volatile @Nullable McuRuntime current;
+    volatile boolean socketPresent = true;
+
     public McuDebugPeripheral(ServerLevel level, BlockPos pos, Direction side) {
         this.level = level;
         this.pos = pos.immutable();
@@ -80,6 +88,16 @@ public final class McuDebugPeripheral implements IPeripheral {
         }
     }
 
+    /** The chip, for methods that run on the computer thread. */
+    private McuRuntime cachedRuntime() throws LuaException {
+        // On the server thread (or before the first refresh) we can simply look it up.
+        if (level.getServer().isSameThread()) return runtime();
+        if (!socketPresent) throw new LuaException("No microcontroller socket points at this side any more");
+        var runtime = current;
+        if (runtime == null) throw new LuaException("No microcontroller in the socket");
+        return runtime;
+    }
+
     private McuManager.Socket socket() throws LuaException {
         var socket = McuManager.get(level).findSocket(pos, side);
         if (socket == null) throw new LuaException("No microcontroller socket points at this side any more");
@@ -105,9 +123,14 @@ public final class McuDebugPeripheral implements IPeripheral {
     /**
      * @return {@code "empty"}, {@code "unpowered"}, {@code "halted"}, {@code "running"} or {@code "burnt"}.
      */
-    @LuaFunction(mainThread = true)
+    @LuaFunction
     public final String getState() throws LuaException {
-        var runtime = socket().runtime();
+        if (level.getServer().isSameThread()) {
+            var runtime = socket().runtime();
+            return runtime == null ? "empty" : runtime.state().luaName();
+        }
+        if (!socketPresent) throw new LuaException("No microcontroller socket points at this side any more");
+        var runtime = current;
         return runtime == null ? "empty" : runtime.state().luaName();
     }
 
@@ -172,9 +195,9 @@ public final class McuDebugPeripheral implements IPeripheral {
     }
 
     /** Send a terminate event (Ctrl+T) to the running program. */
-    @LuaFunction(mainThread = true)
+    @LuaFunction
     public final void terminate() throws LuaException {
-        runtime().computer.queueEvent("terminate");
+        cachedRuntime().computer.queueEvent("terminate");
     }
 
     /**
@@ -198,9 +221,9 @@ public final class McuDebugPeripheral implements IPeripheral {
      * {@code cursorBlink}, and per line {@code text}, {@code textColour} and {@code backgroundColour}
      * (blit strings, ready for {@code term.blit}).
      */
-    @LuaFunction(mainThread = true)
+    @LuaFunction
     public final Map<String, Object> getTerminal() throws LuaException {
-        var terminal = runtime().computer.terminal();
+        var terminal = cachedRuntime().computer.terminal();
         var result = new HashMap<String, Object>();
         synchronized (terminal) {
             int height = terminal.getHeight();
@@ -225,29 +248,40 @@ public final class McuDebugPeripheral implements IPeripheral {
     }
 
     /** Press a key on the chip (a {@code keys.*} code). */
-    @LuaFunction(mainThread = true)
+    @LuaFunction
     public final void keyDown(int key, java.util.Optional<Boolean> repeat) throws LuaException {
-        runtime().input.keyDown(key, repeat.orElse(false));
+        var input = cachedRuntime().input;
+        synchronized (input) {
+            input.keyDown(key, repeat.orElse(false));
+        }
     }
 
     /** Release a key on the chip. */
-    @LuaFunction(mainThread = true)
+    @LuaFunction
     public final void keyUp(int key) throws LuaException {
-        runtime().input.keyUp(key);
+        var input = cachedRuntime().input;
+        synchronized (input) {
+            input.keyUp(key);
+        }
     }
 
     /** Type a character (or string of characters) on the chip. */
-    @LuaFunction(mainThread = true)
+    @LuaFunction
     public final void charTyped(IArguments args) throws LuaException {
-        var input = runtime().input;
+        var input = cachedRuntime().input;
         var bytes = args.getBytes(0);
-        while (bytes.hasRemaining()) input.charTyped(bytes.get());
+        synchronized (input) {
+            while (bytes.hasRemaining()) input.charTyped(bytes.get());
+        }
     }
 
     /** Paste text into the chip. */
-    @LuaFunction(mainThread = true)
+    @LuaFunction
     public final void paste(IArguments args) throws LuaException {
-        runtime().input.paste(args.getBytes(0));
+        var input = cachedRuntime().input;
+        synchronized (input) {
+            input.paste(args.getBytes(0));
+        }
     }
 
     // ---- Flash filesystem ----
