@@ -1,0 +1,266 @@
+{
+  "textures": {
+    "socket": "pgmcu:block/component/socket",
+    "hole": "pgmcu:block/component/socket_hole",
+    "chip": "pgmcu:block/component/chip",
+    "burnt": "pgmcu:block/component/chip_burnt",
+    "pin": "pgmcu:block/component/pin",
+    "mark": "pgmcu:block/component/marking",
+    "led": "pgmcu:block/component/led_green",
+    "particle": "pgmcu:block/component/socket"
+  },
+  "elements": [
+    {
+      "from": [
+        0.1,
+        0,
+        0.1
+      ],
+      "to": [
+        3.9,
+        0.8,
+        3.9
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#socket"
+        },
+        "east": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#socket"
+        },
+        "south": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#socket"
+        },
+        "west": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#socket"
+        },
+        "up": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#socket"
+        },
+        "down": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#socket"
+        }
+      }
+    },
+    {
+      "from": [
+        0.25,
+        0.8,
+        0.25
+      ],
+      "to": [
+        0.75,
+        0.82,
+        0.75
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#hole"
+        }
+      }
+    },
+    {
+      "from": [
+        3.25,
+        0.8,
+        0.25
+      ],
+      "to": [
+        3.75,
+        0.82,
+        0.75
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#hole"
+        }
+      }
+    },
+    {
+      "from": [
+        0.25,
+        0.8,
+        1.25
+      ],
+      "to": [
+        0.75,
+        0.82,
+        1.75
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#hole"
+        }
+      }
+    },
+    {
+      "from": [
+        3.25,
+        0.8,
+        1.25
+      ],
+      "to": [
+        3.75,
+        0.82,
+        1.75
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#hole"
+        }
+      }
+    },
+    {
+      "from": [
+        0.25,
+        0.8,
+        2.25
+      ],
+      "to": [
+        0.75,
+        0.82,
+        2.75
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#hole"
+        }
+      }
+    },
+    {
+      "from": [
+        3.25,
+        0.8,
+        2.25
+      ],
+      "to": [
+        3.75,
+        0.82,
+        2.75
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#hole"
+        }
+      }
+    },
+    {
+      "from": [
+        0.25,
+        0.8,
+        3.25
+      ],
+      "to": [
+        0.75,
+        0.82,
+        3.75
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#hole"
+        }
+      }
+    },
+    {
+      "from": [
+        3.25,
+        0.8,
+        3.25
+      ],
+      "to": [
+        3.75,
+        0.82,
+        3.75
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#hole"
+        }
+      }
+    }
+  ]
+}

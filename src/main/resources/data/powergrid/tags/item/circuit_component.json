@@ -1,0 +1,8 @@
+{
+  "replace": false,
+  "values": [
+    "pgmcu:dip8_socket",
+    "pgmcu:dip16_socket",
+    "pgmcu:dip28_socket"
+  ]
+}
