@@ -5,6 +5,7 @@ import dan200.computercraft.api.filesystem.Mount;
 import dan200.computercraft.api.media.IMedia;
 import dan200.computercraft.shared.peripheral.diskdrive.DiskDriveBlock;
 import dev.pgmcu.registry.ModDataComponents;
+import dev.pgmcu.runtime.McuRuntime;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
@@ -12,22 +13,23 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.context.UseOnContext;
 import org.jetbrains.annotations.Nullable;
+import org.patryk3211.powergrid.electricity.info.IHaveElectricProperties;
+import org.patryk3211.powergrid.electricity.info.Voltage;
 
 import java.util.List;
-import java.util.Locale;
-import java.util.stream.Collectors;
 
 /**
  * A microcontroller chip. It is a ComputerCraft medium: put it into a Disk Drive and its flash shows up as
  * {@code /disk}, so you can copy a program onto it as {@code startup.lua}. Plugged into a powered socket the chip
  * boots CraftOS with that flash as its root drive.
  */
-public class MicrocontrollerItem extends Item implements IMedia {
+public class MicrocontrollerItem extends Item implements IMedia, IHaveElectricProperties {
     public static final String FLASH_DIR = "computer";
 
     private final McuType type;
@@ -45,7 +47,7 @@ public class MicrocontrollerItem extends Item implements IMedia {
         return stack.has(ModDataComponents.BURNT.get());
     }
 
-    /** Get the chip's flash ID, allocating a new one when needed. */
+    /** Get the chip's flash ID (its computer ID), allocating a new one when needed. */
     public static int getOrCreateFlashId(MinecraftServer server, ItemStack stack) {
         var id = stack.get(ModDataComponents.FLASH_ID.get());
         if (id != null) return id;
@@ -97,39 +99,32 @@ public class MicrocontrollerItem extends Item implements IMedia {
         if (isBurnt(stack)) {
             tooltip.add(Component.translatable("item.pgmcu.mcu.burnt").withStyle(ChatFormatting.RED));
         }
-        tooltip.add(Component.translatable("item.pgmcu.mcu.package", type.pinCount, type.gpioCount).withStyle(ChatFormatting.GRAY));
-        tooltip.add(Component.translatable("item.pgmcu.mcu.supply",
-                fmt(type.minVoltage), fmt(type.maxVoltage)).withStyle(ChatFormatting.GRAY));
-        tooltip.add(Component.translatable("item.pgmcu.mcu.adc", ranges(type.adcPins())).withStyle(ChatFormatting.DARK_GRAY));
-        var pwm = type.pwmPins();
-        tooltip.add(Component.translatable("item.pgmcu.mcu.pwm",
-                pwm.isEmpty() ? Component.translatable("item.pgmcu.mcu.none").getString() : ranges(pwm)).withStyle(ChatFormatting.DARK_GRAY));
-        if (type.wireless) tooltip.add(Component.translatable("item.pgmcu.mcu.wireless").withStyle(ChatFormatting.DARK_GRAY));
-        tooltip.add(Component.translatable("item.pgmcu.mcu.flash", type.flashSize / 1024).withStyle(ChatFormatting.DARK_GRAY));
+        // Same rule as ComputerCraft's computers: show the ID for unlabelled chips, or with advanced tooltips.
         var id = stack.get(ModDataComponents.FLASH_ID.get());
-        if (id != null && flag.isAdvanced()) {
-            tooltip.add(Component.translatable("item.pgmcu.mcu.flash_id", id).withStyle(ChatFormatting.DARK_GRAY));
+        if (id != null && (flag.isAdvanced() || !stack.has(DataComponents.CUSTOM_NAME))) {
+            tooltip.add(Component.translatable("gui.computercraft.tooltip.computer_id", id).withStyle(ChatFormatting.GRAY));
         }
     }
 
-    private static String fmt(double v) {
-        return v == Math.floor(v) ? Integer.toString((int) v) : String.format(Locale.ROOT, "%.1f", v);
-    }
+    // ---- Power Grid style stats (shown while holding Shift) ----
 
-    /** Formats e.g. [1,2,3,7] as "1-3, 7". */
-    static String ranges(List<Integer> values) {
-        if (values.isEmpty()) return "-";
-        var parts = new java.util.ArrayList<String>();
-        int start = values.get(0), prev = start;
-        for (int i = 1; i <= values.size(); i++) {
-            int cur = i < values.size() ? values.get(i) : Integer.MIN_VALUE;
-            if (cur == prev + 1) {
-                prev = cur;
-                continue;
-            }
-            parts.add(start == prev ? Integer.toString(start) : start + "-" + prev);
-            start = prev = cur;
+    @Override
+    public void appendProperties(ItemStack stack, Player player, List<Component> tooltip) {
+        Voltage.rated((float) type.ratedVoltage, player, tooltip);
+        Voltage.min((float) type.minVoltage, player, tooltip);
+        Voltage.max((float) type.burnVoltage, player, tooltip);
+        Stats.line(tooltip, "pgmcu.tooltip.supply_current", Stats.current(type.ratedVoltage / type.supplyResistance), ChatFormatting.DARK_AQUA);
+        Stats.line(tooltip, "pgmcu.tooltip.output_resistance", Stats.resistance(McuRuntime.R_ON), ChatFormatting.DARK_AQUA);
+        Stats.line(tooltip, "pgmcu.tooltip.pull_resistance", Stats.resistance(McuRuntime.R_PULL), ChatFormatting.DARK_AQUA);
+
+        Stats.line(tooltip, "pgmcu.tooltip.gpio", Component.translatable("pgmcu.tooltip.gpio.value", type.gpioCount, type.pinCount), ChatFormatting.GOLD);
+        Stats.line(tooltip, "pgmcu.tooltip.adc", Stats.gpioRanges(type.adcPins()), ChatFormatting.GOLD);
+        var dac = Stats.gpioRanges(type.dacPins());
+        if (dac != null) Stats.line(tooltip, "pgmcu.tooltip.dac", dac, ChatFormatting.GOLD);
+        Stats.line(tooltip, "pgmcu.tooltip.flash", (type.flashSize / 1024) + " KiB", ChatFormatting.GOLD);
+        if (type.modem != McuType.Modem.NONE) {
+            Stats.line(tooltip, "pgmcu.tooltip.modem",
+                    Component.translatable("pgmcu.tooltip.modem." + type.modem.name().toLowerCase(java.util.Locale.ROOT)), ChatFormatting.GOLD);
         }
-        return parts.stream().collect(Collectors.joining(", "));
     }
 }

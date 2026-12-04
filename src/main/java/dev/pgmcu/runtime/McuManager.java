@@ -1,16 +1,14 @@
 package dev.pgmcu.runtime;
 
-import dan200.computercraft.shared.ModRegistry;
-import dan200.computercraft.shared.computer.inventory.ComputerMenuWithoutInventory;
-import dan200.computercraft.shared.network.container.ComputerContainerData;
-import dan200.computercraft.shared.platform.PlatformHelper;
 import dev.pgmcu.PgMcu;
+import dev.pgmcu.chip.MicrocontrollerItem;
 import dev.pgmcu.socket.SocketComponent;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Containers;
 import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
 import org.patryk3211.powergrid.circuits.circuitboard.CircuitBoardBlockEntity;
 import org.patryk3211.powergrid.circuits.schematic.PlacedComponent;
 
@@ -19,6 +17,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Owns the running microcontrollers of one dimension.
@@ -35,9 +34,20 @@ public final class McuManager {
     /** Interval of the orphaned-chip scan. */
     private static final int SCAN_INTERVAL = 40;
 
+    /** A socket on a board, with its chip's runtime if one is plugged in. */
+    public record Socket(PlacedComponent placed, SocketComponent component, @Nullable McuRuntime runtime) {
+    }
+
+    private record SeenSocket(Direction facing, long lastSeen) {
+    }
+
     private final ServerLevel level;
     private final ChipStorage storage;
     private final Map<SocketKey, McuRuntime> runtimes = new HashMap<>();
+    /** Every socket ticked recently, with the board face its debug port is on. */
+    private final Map<SocketKey, SeenSocket> sockets = new HashMap<>();
+    private final Map<SocketKey, McuRuntime.State> reportedStates = new HashMap<>();
+    private final Set<McuDebugPeripheral> peripherals = ConcurrentHashMap.newKeySet();
     /** Chips that looked orphaned on the last scan; dropped if they still are on the next one. */
     private Set<SocketKey> suspects = new HashSet<>();
 
@@ -47,19 +57,26 @@ public final class McuManager {
     }
 
     public static McuManager get(ServerLevel level) {
-        return MANAGERS.computeIfAbsent(level, McuManager::new);
+        synchronized (MANAGERS) {
+            return MANAGERS.computeIfAbsent(level, McuManager::new);
+        }
     }
 
     public static void closeAll() {
-        for (var manager : MANAGERS.values()) {
-            manager.runtimes.values().forEach(McuRuntime::close);
-            manager.runtimes.clear();
+        synchronized (MANAGERS) {
+            for (var manager : MANAGERS.values()) {
+                manager.runtimes.values().forEach(McuRuntime::close);
+                manager.runtimes.clear();
+            }
+            MANAGERS.clear();
         }
-        MANAGERS.clear();
     }
 
     public static void tickAll(ServerLevel level) {
-        var manager = MANAGERS.get(level);
+        McuManager manager;
+        synchronized (MANAGERS) {
+            manager = MANAGERS.get(level);
+        }
         if (manager != null) manager.tick();
     }
 
@@ -88,8 +105,14 @@ public final class McuManager {
 
     public void tickSocket(PlacedComponent placed, SocketComponent socket) {
         var key = key(placed);
+
+        // Keep the board's peripheral capability in step with where the socket's debug port points.
+        var facing = socket.facing(placed, level.getBlockState(key.pos()));
+        var seen = sockets.put(key, new SeenSocket(facing, level.getGameTime()));
+        if (seen == null || seen.facing() != facing) level.invalidateCapabilities(key.pos());
+
         var stack = storage.get(key);
-        if (stack.isEmpty()) {
+        if (stack.isEmpty() || !(stack.getItem() instanceof MicrocontrollerItem chip)) {
             var runtime = runtimes.remove(key);
             if (runtime != null) {
                 runtime.close();
@@ -102,18 +125,19 @@ public final class McuManager {
         var runtime = runtimes.get(key);
         if (runtime == null || runtime.stack() != stack) {
             if (runtime != null) runtime.close();
-            runtime = new McuRuntime(level, key, socket.type, stack, placed.getExactPos());
+            runtime = new McuRuntime(level, key, chip.getType(), stack, placed.getExactPos());
             runtimes.put(key, runtime);
         }
         runtime.lastSeen = level.getGameTime();
         if (runtime.tick(placed)) storage.setDirty();
 
-        int state;
-        if (runtime.isBurnt()) state = SocketComponent.STATE_BURNT;
-        else if (runtime.isRunning()) state = SocketComponent.STATE_RUNNING;
-        else if (!runtime.isPowered()) state = SocketComponent.STATE_UNPOWERED;
-        else state = SocketComponent.STATE_IDLE;
-        updateDisplay(placed, state, socket.type.ordinal() + 1);
+        int state = switch (runtime.state()) {
+            case BURNT -> SocketComponent.STATE_BURNT;
+            case RUNNING -> SocketComponent.STATE_RUNNING;
+            case UNPOWERED -> SocketComponent.STATE_UNPOWERED;
+            case HALTED -> SocketComponent.STATE_IDLE;
+        };
+        updateDisplay(placed, state, chip.getType().ordinal() + 1);
     }
 
     private void updateDisplay(PlacedComponent placed, int state, int chip) {
@@ -131,16 +155,50 @@ public final class McuManager {
         if (changed && level.getBlockEntity(placed.getPos()) instanceof CircuitBoardBlockEntity be) be.setChanged();
     }
 
-    public void openConsole(ServerPlayer player, PlacedComponent placed, SocketComponent socket) {
-        var key = key(placed);
-        var runtime = runtimes.get(key);
-        if (runtime == null) return;
-        var computer = runtime.computer;
-        var center = placed.getExactPos();
-        PlatformHelper.get().openMenu(player, runtime.stack().getHoverName(),
-                (id, inventory, entity) -> new ComputerMenuWithoutInventory(ModRegistry.Menus.COMPUTER.get(), id, inventory,
-                        p -> runtimes.get(key) == runtime && p.distanceToSqr(center) < 64, computer),
-                new ComputerContainerData(computer, runtime.stack()));
+    // ---- Debug port ----
+
+    /** Find the socket on the board at {@code pos} whose debug port is on face {@code side}. */
+    @Nullable
+    public Socket findSocket(BlockPos pos, Direction side) {
+        if (!(level.getBlockEntity(pos) instanceof CircuitBoardBlockEntity be)) return null;
+        var state = be.getBlockState();
+        for (var placed : be.getComponents(SocketComponent.class)) {
+            var socket = (SocketComponent) placed.component;
+            if (socket.facing(placed, state) == side) return new Socket(placed, socket, runtimes.get(key(placed)));
+        }
+        return null;
+    }
+
+    void peripheralAttached(McuDebugPeripheral peripheral) {
+        peripherals.add(peripheral);
+    }
+
+    void peripheralDetached(McuDebugPeripheral peripheral) {
+        peripherals.remove(peripheral);
+    }
+
+    /** Forward terminal and state changes of chips to the computers attached to their debug ports. */
+    private void notifyPeripherals() {
+        var terminalChanged = new HashSet<SocketKey>();
+        for (var runtime : runtimes.values()) {
+            if (runtime.computer.pollTerminalChanged()) terminalChanged.add(runtime.key);
+        }
+        var stateChanged = new HashMap<SocketKey, McuRuntime.State>();
+        for (var runtime : runtimes.values()) {
+            var state = runtime.state();
+            if (reportedStates.put(runtime.key, state) != state) stateChanged.put(runtime.key, state);
+        }
+        reportedStates.keySet().retainAll(runtimes.keySet());
+        if (peripherals.isEmpty()) return;
+
+        for (var peripheral : peripherals) {
+            var socket = findSocket(peripheral.pos, peripheral.side);
+            if (socket == null || socket.runtime() == null) continue;
+            var key = socket.runtime().key;
+            if (terminalChanged.contains(key)) peripheral.queue("mcu_terminal");
+            var state = stateChanged.get(key);
+            if (state != null) peripheral.queue("mcu_state", state.luaName());
+        }
     }
 
     private void tick() {
@@ -153,7 +211,16 @@ public final class McuManager {
                 it.remove();
             }
         }
+        var socketIt = sockets.entrySet().iterator();
+        while (socketIt.hasNext()) {
+            var entry = socketIt.next();
+            if (now - entry.getValue().lastSeen() > TIMEOUT) {
+                socketIt.remove();
+                if (level.isLoaded(entry.getKey().pos())) level.invalidateCapabilities(entry.getKey().pos());
+            }
+        }
 
+        notifyPeripherals();
         if (now % SCAN_INTERVAL == 0) scanOrphans();
     }
 
@@ -162,7 +229,7 @@ public final class McuManager {
         var newSuspects = new HashSet<SocketKey>();
         for (var key : Set.copyOf(storage.all().keySet())) {
             if (!level.isLoaded(key.pos()) || !level.shouldTickBlocksAt(key.pos())) continue;
-            if (socketExists(key.pos(), key)) continue;
+            if (socketExists(key)) continue;
             if (suspects.contains(key)) {
                 var runtime = runtimes.remove(key);
                 if (runtime != null) runtime.close();
@@ -176,8 +243,8 @@ public final class McuManager {
         suspects = newSuspects;
     }
 
-    private boolean socketExists(BlockPos pos, SocketKey key) {
-        if (!(level.getBlockEntity(pos) instanceof CircuitBoardBlockEntity be)) return false;
+    private boolean socketExists(SocketKey key) {
+        if (!(level.getBlockEntity(key.pos()) instanceof CircuitBoardBlockEntity be)) return false;
         return be.getComponentsStream().anyMatch(p -> p.component instanceof SocketComponent && p.getUUID().equals(key.component()));
     }
 }

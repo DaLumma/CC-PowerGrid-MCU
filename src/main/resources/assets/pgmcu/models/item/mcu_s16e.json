@@ -1,6 +1,6 @@
 {
   "parent": "minecraft:item/generated",
   "textures": {
-    "layer0": "pgmcu:item/dip28_socket"
+    "layer0": "pgmcu:item/mcu_s16e"
   }
 }

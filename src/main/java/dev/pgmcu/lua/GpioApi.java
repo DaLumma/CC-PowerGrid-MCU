@@ -20,6 +20,7 @@ import java.util.Map;
  * gpio.mode(1, "output")
  * gpio.write(1, true)
  * local v = gpio.analogRead(2)
+ * gpio.analogWrite(7, 3.3)
  * local _, pin, level = os.pullEvent("gpio")
  * }</pre>
  */
@@ -67,17 +68,17 @@ public class GpioApi implements ILuaAPI {
      *
      * @param pin  The GPIO number.
      * @param mode One of {@code "input"}, {@code "input_pullup"}, {@code "input_pulldown"}, {@code "output"}
-     *             or {@code "pwm"}.
-     * @throws LuaException On an invalid pin or mode, or {@code "pwm"} on a pin without PWM.
+     *             or {@code "analog"}.
+     * @throws LuaException On an invalid pin or mode, or {@code "analog"} on a pin without a DAC.
      */
     @LuaFunction
     public final void mode(int pin, String mode) throws LuaException {
         checkPin(pin);
         var parsed = PinMode.fromLua(mode);
         if (parsed == null) {
-            throw new LuaException("Unknown pin mode '" + mode + "' (expected input, input_pullup, input_pulldown, output or pwm)");
+            throw new LuaException("Unknown pin mode '" + mode + "' (expected input, input_pullup, input_pulldown, output or analog)");
         }
-        if (parsed == PinMode.PWM && !state.type.hasPwm(pin)) throw new LuaException("Pin " + pin + " has no PWM output");
+        if (parsed == PinMode.ANALOG && !state.type.hasDac(pin)) throw new LuaException("Pin " + pin + " has no DAC");
         state.setMode(pin, parsed);
     }
 
@@ -148,18 +149,18 @@ public class GpioApi implements ILuaAPI {
     }
 
     /**
-     * Set a PWM pin's duty cycle. The board sees the averaged voltage, i.e. {@code duty * VCC}.
-     * Switches the pin to pwm mode if it isn't already.
+     * Output an analog voltage from a DAC pin, relative to GND. The DAC can't go below 0 V or above the supply
+     * voltage, and has the same 25 Ω output resistance as a digital output. Switches the pin to analog mode.
      *
-     * @param pin  The GPIO number.
-     * @param duty The duty cycle, between 0 and 1.
+     * @param pin   The GPIO number.
+     * @param volts The voltage to output.
      */
     @LuaFunction
-    public final void pwm(int pin, double duty) throws LuaException {
+    public final void analogWrite(int pin, double volts) throws LuaException {
         checkPin(pin);
-        if (!state.type.hasPwm(pin)) throw new LuaException("Pin " + pin + " has no PWM output");
-        if (!Double.isFinite(duty) || duty < 0 || duty > 1) throw new LuaException("Duty cycle must be between 0 and 1");
-        state.set(pin, PinMode.PWM, duty);
+        if (!state.type.hasDac(pin)) throw new LuaException("Pin " + pin + " has no DAC");
+        if (!Double.isFinite(volts)) throw new LuaException("Voltage must be a number");
+        state.set(pin, PinMode.ANALOG, Math.max(0, volts));
     }
 
     /**
@@ -174,22 +175,26 @@ public class GpioApi implements ILuaAPI {
      * Describe this chip.
      *
      * @return A table with {@code model}, {@code pins}, {@code gpio}, {@code adc} (list of GPIOs),
-     * {@code pwm} (list of GPIOs), {@code wireless}, {@code flash} (bytes), {@code minVoltage} and
-     * {@code maxVoltage}.
+     * {@code dac} (list of GPIOs), {@code modem} ({@code "none"}, {@code "wireless"} or {@code "ender"}),
+     * {@code flash} (bytes), {@code minVoltage}, {@code ratedVoltage} and {@code maxVoltage}.
      */
     @LuaFunction
     public final Map<String, Object> info() {
-        var type = state.type;
+        return describe(state.type);
+    }
+
+    public static Map<String, Object> describe(dev.pgmcu.chip.McuType type) {
         var info = new HashMap<String, Object>();
-        info.put("model", type.displayModel());
+        info.put("model", type.model);
         info.put("pins", type.pinCount);
         info.put("gpio", type.gpioCount);
         info.put("adc", type.adcPins());
-        info.put("pwm", type.pwmPins());
-        info.put("wireless", type.wireless);
+        info.put("dac", type.dacPins());
+        info.put("modem", type.modem.name().toLowerCase(java.util.Locale.ROOT));
         info.put("flash", type.flashSize);
         info.put("minVoltage", type.minVoltage);
-        info.put("maxVoltage", type.maxVoltage);
+        info.put("ratedVoltage", type.ratedVoltage);
+        info.put("maxVoltage", type.burnVoltage);
         return info;
     }
 }

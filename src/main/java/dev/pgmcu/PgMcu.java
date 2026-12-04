@@ -5,7 +5,11 @@ import dan200.computercraft.api.ComputerCraftAPI;
 import dev.pgmcu.registry.ModComponents;
 import dev.pgmcu.registry.ModDataComponents;
 import dev.pgmcu.registry.ModItems;
+import dan200.computercraft.api.peripheral.PeripheralCapability;
+import dev.pgmcu.runtime.McuDebugPeripheral;
 import dev.pgmcu.runtime.McuManager;
+import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
+import org.patryk3211.powergrid.collections.ModdedBlockEntities;
 import dev.pgmcu.runtime.McuRuntime;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -28,6 +32,7 @@ public final class PgMcu {
         ModItems.TABS.register(modBus);
         modBus.addListener(ModComponents::onRegister);
         modBus.addListener(this::commonSetup);
+        modBus.addListener(PgMcu::registerCapabilities);
 
         NeoForge.EVENT_BUS.addListener(PgMcu::onLevelTick);
         NeoForge.EVENT_BUS.addListener((ServerStoppingEvent e) -> McuManager.closeAll());
@@ -36,6 +41,15 @@ public final class PgMcu {
     private void commonSetup(FMLCommonSetupEvent event) {
         // The gpio API: only created for computers carrying our component, i.e. microcontrollers.
         ComputerCraftAPI.registerAPIFactory(McuRuntime::createApi);
+    }
+
+    /** The debug port: the circuit board face a socket's arrow points at exposes a peripheral. */
+    private static void registerCapabilities(RegisterCapabilitiesEvent event) {
+        event.registerBlockEntity(PeripheralCapability.get(), ModdedBlockEntities.CIRCUIT_BOARD.get(), (be, side) -> {
+            if (side == null || !(be.getLevel() instanceof ServerLevel level)) return null;
+            if (McuManager.get(level).findSocket(be.getBlockPos(), side) == null) return null;
+            return new McuDebugPeripheral(level, be.getBlockPos(), side);
+        });
     }
 
     private static void onLevelTick(LevelTickEvent.Post event) {

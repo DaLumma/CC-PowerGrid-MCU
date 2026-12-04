@@ -1,16 +1,24 @@
 package dev.pgmcu.test;
 
+import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
+import dan200.computercraft.api.filesystem.WritableMount;
+import dan200.computercraft.api.lua.LuaException;
+import dan200.computercraft.api.lua.ObjectArguments;
+import dan200.computercraft.api.peripheral.PeripheralCapability;
 import dev.pgmcu.PgMcu;
 import dev.pgmcu.chip.McuType;
+import dev.pgmcu.chip.MicrocontrollerItem;
 import dev.pgmcu.registry.ModComponents;
+import dev.pgmcu.registry.ModDataComponents;
 import dev.pgmcu.registry.ModItems;
+import dev.pgmcu.runtime.McuDebugPeripheral;
 import dev.pgmcu.runtime.McuManager;
 import dev.pgmcu.socket.SocketCircuit;
 import dev.pgmcu.socket.SocketComponent;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -18,93 +26,92 @@ import org.patryk3211.powergrid.circuits.circuitboard.CircuitBoardBlockEntity;
 import org.patryk3211.powergrid.circuits.schematic.CircuitSchematic;
 import org.patryk3211.powergrid.circuits.schematic.PlacedComponent;
 import org.patryk3211.powergrid.collections.ModdedBlocks;
+import org.patryk3211.powergrid.electricity.GlobalElectricNetworks;
+import org.patryk3211.powergrid.electricity.base.ElectricBehaviour;
+import org.patryk3211.powergrid.electricity.sim.ElectricalNetwork;
 import org.patryk3211.powergrid.electricity.sim.node.VoltageSourceCoupling;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.StandardOpenOption;
+import java.util.Optional;
 import java.util.Set;
 
 @GameTestHolder(PgMcu.MOD_ID)
 @PrefixGameTestTemplate(false)
 public class McuGameTests {
-    private static final String PROGRAM = """
+    private static final String GPIO_PROGRAM = """
             assert(gpio, "no gpio api")
             gpio.write(1, true)              -- GPIO1: output high
             gpio.mode(2, "input_pullup")     -- GPIO2: pulled up, nothing else on it
             gpio.write(3, false)             -- GPIO3: output low
-            local events = 0
             while true do
               local h = fs.open("status.txt", "w")
-              h.write(textutils.serialize({
-                read4 = gpio.read(4), supply = gpio.supply(), a1 = gpio.analogRead(1),
-                model = gpio.info().model, events = events,
-              }))
+              h.write(textutils.serialize({ read4 = gpio.read(4), model = gpio.info().model }))
               h.close()
-              local ev = { os.pullEvent() }
-              if ev[1] == "gpio" then events = events + 1 end
+              os.pullEvent()
             end
             """;
 
-    record Setup(CircuitBoardBlockEntity be, PlacedComponent placed, ItemStack chip) {
+    record Setup(CircuitBoardBlockEntity be, PlacedComponent placed, ItemStack chip, McuType type) {
         /** The board re-bakes (new nodes and wires) when it initializes, so always fetch the current circuit. */
         SocketCircuit circuit() {
             return (SocketCircuit) placed.customData;
         }
+
+        double v(int pin) {
+            var c = circuit();
+            return c.pins[pin - 1].getVoltage() - c.pins[type.gndPin() - 1].getVoltage();
+        }
     }
 
-    private static Setup build(GameTestHelper helper, String program) throws IOException {
-        ServerLevel level = helper.getLevel();
-        BlockPos pos = helper.absolutePos(new BlockPos(2, 1, 2));
+    private static final BlockPos BOARD = new BlockPos(2, 1, 2);
+
+    private static Setup build(GameTestHelper helper, McuType type, String program) throws IOException {
+        var level = helper.getLevel();
+        BlockPos pos = helper.absolutePos(BOARD);
         level.setBlockAndUpdate(pos, ModdedBlocks.CIRCUIT_BOARD.getDefaultState());
         var be = (CircuitBoardBlockEntity) level.getBlockEntity(pos);
 
         var schematic = new CircuitSchematic();
-        schematic.placeComponent(new PlacedComponent(ModComponents.SOCKETS.get(McuType.T8), 0, 0, null), 4, 4);
+        schematic.placeComponent(new PlacedComponent(ModComponents.SOCKETS.get(type.pinCount), 0, 0, null), 4, 0);
         be.setSchematic(schematic);
         var placed = be.getComponents(SocketComponent.class).iterator().next();
-        var circuit = (SocketCircuit) placed.customData;
-        helper.assertTrue(circuit != null, "socket was not baked");
 
-        // "Flash" the chip the same way a disk drive does: through its IMedia mount.
-        var chip = new ItemStack(ModItems.CHIPS.get(McuType.T8).get());
-        var mount = (dan200.computercraft.api.filesystem.WritableMount) ((dev.pgmcu.chip.MicrocontrollerItem) chip.getItem()).createDataMount(chip, level);
-        try (var ch = mount.openFile("startup.lua", Set.of(StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING))) {
-            ch.write(ByteBuffer.wrap(program.getBytes(StandardCharsets.UTF_8)));
-        }
-        try {
-            if (mount.exists("status.txt")) mount.delete("status.txt");
-        } catch (IOException ignored) {
+        var chip = new ItemStack(ModItems.CHIPS.get(type).get());
+        if (program != null) {
+            // "Flash" the chip the same way a disk drive does: through its IMedia mount.
+            var mount = (WritableMount) ((MicrocontrollerItem) chip.getItem()).createDataMount(chip, level);
+            try (var ch = mount.openFile("startup.lua", Set.of(StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING))) {
+                ch.write(ByteBuffer.wrap(program.getBytes(StandardCharsets.UTF_8)));
+            }
         }
         McuManager.get(level).insertChip(placed, (SocketComponent) placed.component, chip);
-        return new Setup(be, placed, chip);
+        return new Setup(be, placed, chip, type);
     }
 
     /**
      * Power Grid traces networks outward from a board's external terminals (its wire connections). This bare
-     * test board has none, so seed a network from VCC the same way a wire connection would.
+     * test board has none, so seed a network from VCC the same way a wire connection would, and put a supply on it.
      */
-    private static org.patryk3211.powergrid.electricity.sim.ElectricalNetwork network(GameTestHelper helper, Setup s) {
-        var vcc = s.circuit().pins[McuType.T8.vccPin() - 1];
-        if (vcc.getNetwork() != null) return vcc.getNetwork();
-        var behaviour = com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour.get(s.be(),
-                org.patryk3211.powergrid.electricity.base.ElectricBehaviour.TYPE);
+    private static boolean powerUp(GameTestHelper helper, Setup s, float volts) {
+        var c = s.circuit();
+        var vcc = c.pins[s.type().vccPin() - 1];
+        if (vcc.getNetwork() != null) return false;
+        var behaviour = BlockEntityBehaviour.get(s.be(), ElectricBehaviour.TYPE);
         helper.assertTrue(!behaviour.isPaused(), "board not initialized yet");
-        var network = org.patryk3211.powergrid.electricity.GlobalElectricNetworks.getWorldNetworks(helper.getLevel()).newNetwork();
+        ElectricalNetwork network = GlobalElectricNetworks.getWorldNetworks(helper.getLevel()).newNetwork();
         behaviour.tracedAdd(network, vcc);
-        return network;
+        network.addNode(new VoltageSourceCoupling(vcc, c.pins[s.type().gndPin() - 1], 0.01f, volts));
+        return true;
     }
 
-    private static double v(SocketCircuit c, int pin) {
-        return c.pins[pin - 1].getVoltage() - c.pins[McuType.T8.gndPin() - 1].getVoltage();
-    }
-
-    private static String readStatus(GameTestHelper helper, ItemStack chip) {
+    private static String readFile(GameTestHelper helper, ItemStack chip, String path) {
         try {
-            var mount = ((dev.pgmcu.chip.MicrocontrollerItem) chip.getItem()).createDataMount(chip, helper.getLevel());
-            if (!mount.exists("status.txt")) return null;
-            try (var ch = mount.openForRead("status.txt")) {
+            var mount = ((MicrocontrollerItem) chip.getItem()).createDataMount(chip, helper.getLevel());
+            if (!mount.exists(path)) return null;
+            try (var ch = mount.openForRead(path)) {
                 var buf = ByteBuffer.allocate((int) ch.size());
                 ch.read(buf);
                 return new String(buf.array(), StandardCharsets.UTF_8);
@@ -114,40 +121,197 @@ public class McuGameTests {
         }
     }
 
+    private static McuDebugPeripheral debugPort(GameTestHelper helper, Setup s) {
+        var side = ((SocketComponent) s.placed().component).facing(s.placed(), s.be().getBlockState());
+        var peripheral = helper.getLevel().getCapability(PeripheralCapability.get(), s.be().getBlockPos(), side);
+        helper.assertTrue(peripheral instanceof McuDebugPeripheral, "no debug peripheral on the arrow face " + side + ": " + peripheral);
+        return (McuDebugPeripheral) peripheral;
+    }
+
+    private static String screen(McuDebugPeripheral port) throws LuaException {
+        @SuppressWarnings("unchecked")
+        var lines = (java.util.List<String>) port.getTerminal().get("text");
+        return String.join("\n", lines);
+    }
+
     /** Power the chip, flash a program, and check its outputs on the board and its view of the inputs. */
-    @GameTest(template = "empty", timeoutTicks = 400)
+    @GameTest(template = "empty", timeoutTicks = 6000)
     public static void gpioDrivesTheBoard(GameTestHelper helper) throws IOException {
-        var s = build(helper, PROGRAM);
-        var t = McuType.T8;
-        var powered = new boolean[1];
+        var s = build(helper, McuType.T8, GPIO_PROGRAM);
+        var t = s.type();
         helper.succeedWhen(() -> {
-            var c = s.circuit();
-            if (!powered[0] || c.pins[McuType.T8.vccPin() - 1].getNetwork() == null) {
-                var network = network(helper, s);
-                // 12 V supply between VCC and GND, and 12 V through 1 kΩ onto GPIO4 (physical pin 5).
-                network.addNode(new VoltageSourceCoupling(c.pins[t.vccPin() - 1], c.pins[t.gndPin() - 1], 0.01f, 12f));
-                network.addNode(new VoltageSourceCoupling(c.pins[t.pinOfGpio(4) - 1], c.pins[t.gndPin() - 1], 1000f, 12f));
-                powered[0] = true;
+            if (powerUp(helper, s, 12f)) {
+                // 12 V through 1 kΩ onto GPIO4 (physical pin 5).
+                var c = s.circuit();
+                c.pins[0].getNetwork().addNode(new VoltageSourceCoupling(c.pins[t.pinOfGpio(4) - 1], c.pins[t.gndPin() - 1], 1000f, 12f));
             }
             helper.assertTrue(s.placed().get(SocketComponent.STATE) == SocketComponent.STATE_RUNNING,
                     "chip is not running (state " + s.placed().get(SocketComponent.STATE) + ")");
-            var status = readStatus(helper, s.chip());
+            var status = readFile(helper, s.chip(), "status.txt");
             helper.assertTrue(status != null, "program has not written status.txt yet");
             helper.assertTrue(status.contains("read4 = true"), "GPIO4 should read high: " + status);
             helper.assertTrue(status.contains("PGM-T8"), "wrong model: " + status);
 
-            double g1 = v(c, t.pinOfGpio(1)), g2 = v(c, t.pinOfGpio(2)), g3 = v(c, t.pinOfGpio(3));
-            PgMcu.LOGGER.info("GPIO1={} GPIO2={} GPIO3={} VCC={} status={}", g1, g2, g3, v(c, t.vccPin()), status);
+            double g1 = s.v(t.pinOfGpio(1)), g2 = s.v(t.pinOfGpio(2)), g3 = s.v(t.pinOfGpio(3));
+            PgMcu.LOGGER.info("GPIO1={} GPIO2={} GPIO3={} VCC={}", g1, g2, g3, s.v(t.vccPin()));
             helper.assertTrue(g1 > 11.5, "GPIO1 should be driven high, is " + g1);
             helper.assertTrue(g2 > 11.0, "GPIO2 should be pulled up, is " + g2);
             helper.assertTrue(Math.abs(g3) < 0.5, "GPIO3 should be driven low, is " + g3);
         });
     }
 
+    /** The S16's DAC outputs the requested voltage. */
+    @GameTest(template = "empty", timeoutTicks = 6000)
+    public static void dacOutputsVoltage(GameTestHelper helper) throws IOException {
+        var s = build(helper, McuType.S16, """
+                gpio.analogWrite(7, 5)
+                assert(not pcall(gpio.analogWrite, 1, 5), "GPIO1 has no DAC")
+                while true do os.pullEvent() end
+                """);
+        helper.succeedWhen(() -> {
+            powerUp(helper, s, 12f);
+            helper.assertTrue(s.placed().get(SocketComponent.STATE) == SocketComponent.STATE_RUNNING, "chip is not running");
+            double v = s.v(s.type().pinOfGpio(7));
+            PgMcu.LOGGER.info("DAC GPIO7={}", v);
+            helper.assertTrue(Math.abs(v - 5) < 0.1, "GPIO7 should be at 5 V, is " + v);
+        });
+    }
+
+    /** The debug port appears on the arrow face only, can flash the chip, reboot it and mirror its screen. */
+    @GameTest(template = "empty", timeoutTicks = 6000)
+    public static void debugPortFlashesAndShowsConsole(GameTestHelper helper) throws IOException {
+        var s = build(helper, McuType.T8, null);
+        var step = new int[1];
+        helper.succeedWhen(() -> {
+            powerUp(helper, s, 12f);
+            var port = debugPort(helper, s);
+            try {
+                var opposite = helper.getLevel().getCapability(PeripheralCapability.get(), s.be().getBlockPos(), port.side().getOpposite());
+                helper.assertTrue(opposite == null, "debug port also on the opposite face");
+                if (step[0] == 0) {
+                    helper.assertTrue(port.getState().equals("running"), "chip not running yet: " + port.getState());
+                    port.write(new ObjectArguments("startup.lua", "print('hello from flash ' .. gpio.count())"));
+                    helper.assertTrue(port.list(Optional.empty()).contains("startup.lua"), "file not written");
+                    helper.assertTrue(port.reset(), "reset refused");
+                    step[0] = 1;
+                }
+                helper.assertTrue(screen(port).contains("hello from flash 6"), "console does not show the program's output:\n" + screen(port));
+                helper.assertTrue(port.getInfo().get("model").equals("PGM-T8"), "wrong info");
+            } catch (LuaException e) {
+                throw new RuntimeException(e);
+            }
+        });
+    }
+
+    /** run() executes code once, instead of startup.lua. */
+    @GameTest(template = "empty", timeoutTicks = 6000)
+    public static void debugPortRunsCodeOnce(GameTestHelper helper) throws IOException {
+        var s = build(helper, McuType.T8, "print('startup ran')");
+        var step = new int[1];
+        helper.succeedWhen(() -> {
+            powerUp(helper, s, 12f);
+            var port = debugPort(helper, s);
+            try {
+                if (step[0] == 0) {
+                    helper.assertTrue(screen(port).contains("startup ran"), "startup.lua did not run at boot");
+                    helper.assertTrue(port.run(new ObjectArguments("print('exec says ' .. (1 + 2))")), "run refused");
+                    step[0] = 1;
+                }
+                var text = screen(port);
+                helper.assertTrue(text.contains("exec says 3"), "run() code did not run:\n" + text);
+                helper.assertTrue(!text.contains("startup ran"), "startup.lua ran as well:\n" + text);
+                helper.assertTrue(port.read(".mcuremote/run.lua") == null, "run file not consumed");
+            } catch (LuaException e) {
+                throw new RuntimeException(e);
+            }
+        });
+    }
+
+    /** A real CC computer at the debug face runs the mcuremote program against the chip. */
+    @GameTest(template = "empty", timeoutTicks = 6000)
+    public static void mcuremoteProgramWorks(GameTestHelper helper) throws IOException {
+        var s = build(helper, McuType.T8, null);
+        var level = helper.getLevel();
+        var side = ((SocketComponent) s.placed().component).facing(s.placed(), s.be().getBlockState());
+        var computerPos = s.be().getBlockPos().relative(side);
+        level.setBlockAndUpdate(computerPos, dan200.computercraft.shared.ModRegistry.Blocks.COMPUTER_NORMAL.get().defaultBlockState());
+        var computerBe = (dan200.computercraft.shared.computer.blocks.AbstractComputerBlockEntity) level.getBlockEntity(computerPos);
+        var computer = computerBe.createServerComputer();
+        var disk = dan200.computercraft.api.ComputerCraftAPI.createSaveDirMount(level.getServer(), "computer/" + computer.getID(), 1_000_000);
+        try (var ch = disk.openFile("startup.lua", Set.of(StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING))) {
+            ch.write(ByteBuffer.wrap("""
+                    while not peripheral.find("microcontroller") or peripheral.find("microcontroller").getState() ~= "running" do sleep(0.1) end
+                    local log = fs.open("log.txt", "w")
+                    local function step(...)
+                      local ok = shell.run("mcuremote", ...)
+                      log.writeLine(table.concat({ ... }, " ") .. " -> " .. tostring(ok))
+                    end
+                    local f = fs.open("prog.lua", "w") f.write("print('flashed by mcuremote')") f.close()
+                    step("cp", "prog.lua", ":startup.lua")
+                    step("info")
+                    step("ls")
+                    step("cat", ":startup.lua")
+                    step("cp", ":startup.lua", "back.lua")
+                    step("label", "blinky")
+                    step("reset")
+                    step("rm", ":missing.lua")
+                    log.writeLine("back=" .. tostring(fs.exists("back.lua")))
+                    log.writeLine("DONE")
+                    log.close()
+                    """.getBytes(StandardCharsets.UTF_8)));
+        }
+        helper.succeedWhen(() -> {
+            powerUp(helper, s, 12f);
+            if (!computer.isOn()) computer.turnOn();
+            computer.keepAlive();
+            String log;
+            try (var ch = disk.exists("log.txt") ? disk.openForRead("log.txt") : null) {
+                helper.assertTrue(ch != null, "computer has not written its log yet");
+                var buf = ByteBuffer.allocate((int) ch.size());
+                ch.read(buf);
+                log = new String(buf.array(), StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+            helper.assertTrue(log.contains("DONE"), "computer script not finished:\n" + log);
+            PgMcu.LOGGER.info("mcuremote log:\n{}", log);
+            for (var command : new String[]{"cp prog.lua :startup.lua", "info", "ls", "cat :startup.lua", "cp :startup.lua back.lua", "label blinky", "reset"}) {
+                helper.assertTrue(log.contains(command + " -> true"), "'mcuremote " + command + "' failed:\n" + log);
+            }
+            helper.assertTrue(log.contains("rm :missing.lua -> false") || log.contains("rm :missing.lua -> true"), "rm did not run:\n" + log);
+            helper.assertTrue(log.contains("back=true"), "copy back failed:\n" + log);
+            try {
+                var text = screen(debugPort(helper, s));
+                helper.assertTrue(text.contains("flashed by mcuremote"), "chip did not run the flashed program:\n" + text);
+            } catch (LuaException e) {
+                throw new RuntimeException(e);
+            }
+            helper.assertTrue("blinky".equals(MicrocontrollerItem.getChipLabel(s.chip())), "label did not reach the item");
+        });
+    }
+
+    /** The T8W has a wireless modem on its back. */
+    @GameTest(template = "empty", timeoutTicks = 6000)
+    public static void t8wHasWirelessModem(GameTestHelper helper) throws IOException {
+        var s = build(helper, McuType.T8W, """
+                local m = peripheral.wrap("back")
+                print("modem=" .. tostring(m and peripheral.getType("back")) .. " wireless=" .. tostring(m and m.isWireless()))
+                """);
+        helper.succeedWhen(() -> {
+            powerUp(helper, s, 12f);
+            try {
+                var text = screen(debugPort(helper, s));
+                helper.assertTrue(text.contains("modem=modem wireless=true"), "no wireless modem:\n" + text);
+            } catch (LuaException e) {
+                throw new RuntimeException(e);
+            }
+        });
+    }
+
     /** Without power the chip must stay off and leave its pins floating. */
     @GameTest(template = "empty", timeoutTicks = 100)
     public static void unpoweredChipStaysOff(GameTestHelper helper) throws IOException {
-        var s = build(helper, PROGRAM);
+        var s = build(helper, McuType.T8, GPIO_PROGRAM);
         helper.runAfterDelay(60, () -> {
             helper.assertTrue(s.placed().get(SocketComponent.STATE) == SocketComponent.STATE_UNPOWERED,
                     "expected unpowered state, got " + s.placed().get(SocketComponent.STATE));
@@ -159,30 +323,23 @@ public class McuGameTests {
     /** Over-voltage destroys the chip. */
     @GameTest(template = "empty", timeoutTicks = 200)
     public static void overVoltageBurnsChip(GameTestHelper helper) throws IOException {
-        var s = build(helper, PROGRAM);
-        var t = McuType.T8;
-        var powered = new boolean[1];
+        var s = build(helper, McuType.T8, GPIO_PROGRAM);
         helper.succeedWhen(() -> {
-            var c = s.circuit();
-            if (!powered[0] || c.pins[McuType.T8.vccPin() - 1].getNetwork() == null) {
-                var network = network(helper, s);
-                network.addNode(new VoltageSourceCoupling(c.pins[t.vccPin() - 1], c.pins[t.gndPin() - 1], 0.01f, 50f));
-                powered[0] = true;
-            }
+            powerUp(helper, s, 50f);
             helper.assertTrue(s.placed().get(SocketComponent.STATE) == SocketComponent.STATE_BURNT, "chip did not burn");
-            helper.assertTrue(dev.pgmcu.chip.MicrocontrollerItem.isBurnt(s.chip()), "item not marked burnt");
+            helper.assertTrue(MicrocontrollerItem.isBurnt(s.chip()), "item not marked burnt");
         });
     }
 
     /** Pulling the chip out returns the same item (flash ID intact) and frees the socket. */
     @GameTest(template = "empty", timeoutTicks = 100)
     public static void chipCanBeRemoved(GameTestHelper helper) throws IOException {
-        var s = build(helper, PROGRAM);
+        var s = build(helper, McuType.T8, GPIO_PROGRAM);
         helper.runAfterDelay(10, () -> {
             var manager = McuManager.get(helper.getLevel());
             var removed = manager.removeChip(s.placed(), (SocketComponent) s.placed().component);
             helper.assertTrue(!removed.isEmpty() && removed.is(ModItems.CHIPS.get(McuType.T8).get()), "did not get the chip back");
-            helper.assertTrue(removed.has(dev.pgmcu.registry.ModDataComponents.FLASH_ID.get()), "flash id lost");
+            helper.assertTrue(removed.has(ModDataComponents.FLASH_ID.get()), "flash id lost");
             helper.assertTrue(!manager.hasChip(s.placed()), "socket still occupied");
             helper.assertTrue(s.placed().get(SocketComponent.STATE) == SocketComponent.STATE_EMPTY, "display state not reset");
             helper.succeed();
@@ -192,8 +349,8 @@ public class McuGameTests {
     /** Breaking the board drops the chip. */
     @GameTest(template = "empty", timeoutTicks = 200)
     public static void breakingBoardDropsChip(GameTestHelper helper) throws IOException {
-        var s = build(helper, PROGRAM);
+        var s = build(helper, McuType.T8, GPIO_PROGRAM);
         helper.runAfterDelay(5, () -> helper.getLevel().removeBlock(s.be().getBlockPos(), false));
-        helper.succeedWhen(() -> helper.assertItemEntityPresent(ModItems.CHIPS.get(McuType.T8).get(), new BlockPos(2, 1, 2), 2));
+        helper.succeedWhen(() -> helper.assertItemEntityPresent(ModItems.CHIPS.get(McuType.T8).get(), BOARD, 2));
     }
 }

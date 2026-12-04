@@ -1,5 +1,8 @@
 package dev.pgmcu.runtime;
 
+import dan200.computercraft.api.ComputerCraftAPI;
+import dan200.computercraft.api.filesystem.WritableMount;
+import dan200.computercraft.api.lua.IComputerSystem;
 import dan200.computercraft.api.lua.ILuaAPI;
 import dan200.computercraft.core.computer.ComputerSide;
 import dan200.computercraft.shared.computer.core.ComputerFamily;
@@ -20,7 +23,12 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import org.patryk3211.powergrid.circuits.schematic.PlacedComponent;
 
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.StandardOpenOption;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * A running microcontroller: a headless CraftOS computer whose root drive is the chip's flash, plus the glue
@@ -33,17 +41,29 @@ public final class McuRuntime {
     public static final double R_PULL = 20_000;
     /** Ticks of over-voltage the chip survives. */
     private static final int BURN_TICKS = 5;
+    /** File that {@code mcuremote run} leaves for the chip's ROM autorun to execute on the next boot. */
+    public static final String RUN_FILE = ".mcuremote/run.lua";
+
+    public enum State {
+        UNPOWERED, HALTED, RUNNING, BURNT;
+
+        public String luaName() {
+            return name().toLowerCase(java.util.Locale.ROOT);
+        }
+    }
 
     final SocketKey key;
     final McuType type;
-    final ServerComputer computer;
+    final McuComputer computer;
     final GpioState gpio;
+    final dan200.computercraft.core.input.ComputerInput input;
 
     private final ServerLevel level;
     private final ItemStack stack;
     long lastSeen;
 
     private boolean powered;
+    private boolean halted;
     private int overVoltageTicks;
     private boolean burnt;
 
@@ -60,12 +80,18 @@ public final class McuRuntime {
                 .label(MicrocontrollerItem.getChipLabel(stack))
                 .storageCapacity(type.flashSize)
                 .addComponent(GpioApi.COMPONENT, gpio);
-        computer = new ServerComputer(level, key.pos(), props);
-        if (type.wireless) computer.setPeripheral(ComputerSide.BACK, new McuModem(level, position));
+        computer = new McuComputer(level, key.pos(), props);
+        switch (type.modem) {
+            case WIRELESS -> computer.setPeripheral(ComputerSide.BACK, new McuModem(level, position, false));
+            case ENDER -> computer.setPeripheral(ComputerSide.BACK, new McuModem(level, position, true));
+            case NONE -> {
+            }
+        }
         computer.register();
+        input = computer.createComputerInput();
     }
 
-    public static ILuaAPI createApi(dan200.computercraft.api.lua.IComputerSystem system) {
+    public static ILuaAPI createApi(IComputerSystem system) {
         var state = system.getComponent(GpioApi.COMPONENT);
         return state == null ? null : new GpioApi(state);
     }
@@ -74,16 +100,18 @@ public final class McuRuntime {
         return stack;
     }
 
-    public boolean isBurnt() {
-        return burnt;
+    public int id() {
+        return computer.getID();
     }
 
-    public boolean isPowered() {
-        return powered;
+    public State state() {
+        if (burnt) return State.BURNT;
+        if (!powered) return State.UNPOWERED;
+        return computer.isOn() ? State.RUNNING : State.HALTED;
     }
 
-    public boolean isRunning() {
-        return computer.isOn();
+    public double supply() {
+        return gpio.supply();
     }
 
     /**
@@ -118,9 +146,8 @@ public final class McuRuntime {
         boolean wasPowered = powered;
         powered = !burnt && (powered ? vcc >= type.minVoltage * 0.9 : vcc >= type.minVoltage);
         if (powered && !wasPowered) {
-            computer.turnOn();
+            if (!halted) computer.turnOn();
         } else if (!powered && computer.isOn()) {
-            // Also catches someone pressing Ctrl+R/T in the console of an unpowered chip.
             computer.shutdown();
         }
 
@@ -133,10 +160,8 @@ public final class McuRuntime {
                     computer.queueEvent("gpio", new Object[]{g, gpio.digital(g)});
                 }
             }
+            apply(circuit, vcc);
         }
-
-        // Outputs.
-        if (circuit != null) apply(circuit);
 
         // os.setComputerLabel() on the chip renames the item, the same as for a floppy disk.
         var label = computer.getLabel();
@@ -147,7 +172,7 @@ public final class McuRuntime {
         return dirty;
     }
 
-    private void apply(SocketCircuit circuit) {
+    private void apply(SocketCircuit circuit, double vcc) {
         SocketCircuit.set(circuit.supply, burnt ? SocketCircuit.OPEN : type.supplyResistance);
         boolean active = powered && computer.isOn();
         for (int g = 1; g <= type.gpioCount; g++) {
@@ -168,10 +193,11 @@ public final class McuRuntime {
                         if (level > 0.5) high = R_ON;
                         else low = R_ON;
                     }
-                    case PWM -> {
-                        // Thevenin equivalent: duty * VCC behind R_ON.
-                        high = level <= 0 ? SocketCircuit.OPEN : Math.min(SocketCircuit.OPEN, R_ON / level);
-                        low = level >= 1 ? SocketCircuit.OPEN : Math.min(SocketCircuit.OPEN, R_ON / (1 - level));
+                    case ANALOG -> {
+                        // Resistive divider between the rails: Thevenin equivalent is (ratio * VCC) behind R_ON.
+                        double ratio = vcc > 0 ? Math.min(1, level / vcc) : 0;
+                        high = ratio <= 0 ? SocketCircuit.OPEN : Math.min(SocketCircuit.OPEN, R_ON / ratio);
+                        low = ratio >= 1 ? SocketCircuit.OPEN : Math.min(SocketCircuit.OPEN, R_ON / (1 - ratio));
                     }
                 }
             }
@@ -197,6 +223,45 @@ public final class McuRuntime {
         level.sendParticles(ParticleTypes.LARGE_SMOKE, pos.x, pos.y + 0.1, pos.z, 12, 0.08, 0.05, 0.08, 0.01);
         level.sendParticles(ParticleTypes.LAVA, pos.x, pos.y + 0.1, pos.z, 3, 0.05, 0.02, 0.05, 0);
         level.playSound(null, key.pos(), SoundEvents.FIRE_EXTINGUISH, SoundSource.BLOCKS, 0.8f, 1.6f);
+    }
+
+    // ---- Debug interface (used by the debug peripheral, on the server thread) ----
+
+    /** Stop the chip until {@link #start()} or {@link #reset()}. */
+    void halt() {
+        halted = true;
+        computer.shutdown();
+    }
+
+    /** @return Whether the chip is now starting (false when unpowered or burnt). */
+    boolean start() {
+        halted = false;
+        if (!powered) return false;
+        computer.turnOn();
+        return true;
+    }
+
+    /** @return Whether the chip is now rebooting (false when unpowered or burnt). */
+    boolean reset() {
+        halted = false;
+        if (!powered) return false;
+        if (computer.isOn()) computer.reboot();
+        else computer.turnOn();
+        return true;
+    }
+
+    /** Store a program for the chip's ROM autorun to execute instead of startup.lua, then reboot. */
+    boolean run(String code) throws IOException {
+        var mount = flash();
+        mount.makeDirectory(".mcuremote");
+        try (var ch = mount.openFile(RUN_FILE, Set.of(StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING))) {
+            ch.write(ByteBuffer.wrap(code.getBytes(StandardCharsets.ISO_8859_1)));
+        }
+        return reset();
+    }
+
+    WritableMount flash() {
+        return ComputerCraftAPI.createSaveDirMount(level.getServer(), MicrocontrollerItem.FLASH_DIR + "/" + id(), type.flashSize);
     }
 
     void close() {

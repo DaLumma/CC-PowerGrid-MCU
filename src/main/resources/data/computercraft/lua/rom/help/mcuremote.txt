@@ -1,0 +1,14 @@
+mcuremote talks to a Power Grid microcontroller through its socket's debug port, like MicroPython's mpremote.
+
+Place the computer (or a wired modem) against the circuit board face that the socket's arrow points at. In the Circuit Design Table, rotate the socket to turn the arrow.
+
+ex:
+"mcuremote" opens the chip's console. Ctrl+T terminates its program; Ctrl+X (or Ctrl+]) exits.
+"mcuremote cp blink.lua :startup.lua" flashes a program.
+"mcuremote reset" reboots the chip.
+"mcuremote run test.lua" runs a file once, without flashing it.
+"mcuremote ls", "mcuremote cat :startup.lua", "mcuremote edit :startup.lua", "mcuremote rm :old.lua".
+"mcuremote info" shows the model, supply voltage and free flash.
+"mcuremote -s left info" picks a debug port when more than one is attached.
+
+The debug port is also a "microcontroller" peripheral you can use from your own programs. See "mcuremote help" for all commands.

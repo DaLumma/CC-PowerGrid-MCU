@@ -3,60 +3,55 @@ package dev.pgmcu.chip;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 
 /**
- * The microcontroller models. Each one only fits the DIP socket with the same pin count.
+ * The microcontroller models. There are two packages (DIP-8 and DIP-16), each with a basic and an upgraded part.
+ * A chip fits any socket with its pin count.
  * <p>
  * Pin layout follows the classic 74xx convention: pins are numbered counter-clockwise starting at the
- * top-left, the last pin before the halfway point is GND and the very last pin is VCC.
+ * top-left, the last pin of the left row is GND and the very last pin is VCC.
  * Every other pin is a general-purpose I/O pin, numbered GPIO 1..n in physical pin order.
  */
 public enum McuType {
-    /** Tiny 8-pin part: digital I/O, two ADC channels. */
-    T8("t8", 8, 16 * 1024, 2.0, 15.0, 20.0, 1000.0, false) {
-        @Override public boolean hasAdc(int gpio) { return gpio <= 2; }
-        @Override public boolean hasPwm(int gpio) { return false; }
-    },
-    /** Standard 16-pin part: six ADC channels, four PWM/analog outputs. */
-    S16("s16", 16, 64 * 1024, 3.0, 24.0, 30.0, 500.0, false) {
-        @Override public boolean hasAdc(int gpio) { return gpio <= 6; }
-        @Override public boolean hasPwm(int gpio) { return gpio >= 7 && gpio <= 10; }
-    },
-    /** Big 28-pin part: every pin is ADC + PWM capable and it has a built-in wireless modem. */
-    M28("m28", 28, 256 * 1024, 3.0, 48.0, 60.0, 250.0, true) {
-        @Override public boolean hasAdc(int gpio) { return true; }
-        @Override public boolean hasPwm(int gpio) { return true; }
-    };
+    T8("t8", "PGM-T8", 8, 16 * 1024, 2.0, 15.0, 20.0, 1000.0, Modem.NONE),
+    T8W("t8w", "PGM-T8W", 8, 64 * 1024, 2.0, 15.0, 20.0, 500.0, Modem.WIRELESS),
+    S16("s16", "PGM-S16", 16, 64 * 1024, 3.0, 24.0, 30.0, 500.0, Modem.NONE),
+    S16E("s16e", "PGM-S16E", 16, 256 * 1024, 3.0, 24.0, 30.0, 250.0, Modem.ENDER);
+
+    public enum Modem {
+        NONE, WIRELESS, ENDER
+    }
 
     public final String id;
+    public final String model;
     public final int pinCount;
     public final int gpioCount;
     /** Size of the chip's flash (the computer's root drive), in bytes. */
     public final long flashSize;
     /** Below this supply voltage (VCC - GND) the chip is held in reset. */
     public final double minVoltage;
-    /** Recommended maximum, only shown in tooltips. */
-    public final double maxVoltage;
+    /** Rated (recommended maximum) supply voltage. */
+    public final double ratedVoltage;
     /** Above this supply voltage the chip is destroyed. */
     public final double burnVoltage;
     /** Equivalent resistance between VCC and GND while the chip is installed (its quiescent draw). */
     public final double supplyResistance;
-    public final boolean wireless;
+    public final Modem modem;
 
     private final int[] gpioToPin;
 
-    McuType(String id, int pinCount, long flashSize, double minVoltage, double maxVoltage, double burnVoltage,
-            double supplyResistance, boolean wireless) {
+    McuType(String id, String model, int pinCount, long flashSize, double minVoltage, double ratedVoltage,
+            double burnVoltage, double supplyResistance, Modem modem) {
         this.id = id;
+        this.model = model;
         this.pinCount = pinCount;
         this.gpioCount = pinCount - 2;
         this.flashSize = flashSize;
         this.minVoltage = minVoltage;
-        this.maxVoltage = maxVoltage;
+        this.ratedVoltage = ratedVoltage;
         this.burnVoltage = burnVoltage;
         this.supplyResistance = supplyResistance;
-        this.wireless = wireless;
+        this.modem = modem;
 
         gpioToPin = new int[gpioCount];
         int gpio = 0;
@@ -66,9 +61,15 @@ public enum McuType {
         }
     }
 
-    public abstract boolean hasAdc(int gpio);
+    /** Whether a GPIO has an ADC ({@code gpio.analogRead}). */
+    public boolean hasAdc(int gpio) {
+        return gpio <= (pinCount == 8 ? 2 : 6);
+    }
 
-    public abstract boolean hasPwm(int gpio);
+    /** Whether a GPIO has a DAC ({@code gpio.analogWrite}). */
+    public boolean hasDac(int gpio) {
+        return pinCount == 16 && gpio >= 7 && gpio <= 10;
+    }
 
     /** Physical pin (1-based) that is ground. */
     public int gndPin() {
@@ -99,18 +100,16 @@ public enum McuType {
         return Collections.unmodifiableList(list);
     }
 
-    public List<Integer> pwmPins() {
+    public List<Integer> dacPins() {
         var list = new ArrayList<Integer>();
-        for (int g = 1; g <= gpioCount; g++) if (hasPwm(g)) list.add(g);
+        for (int g = 1; g <= gpioCount; g++) if (hasDac(g)) list.add(g);
         return Collections.unmodifiableList(list);
     }
 
-    public String displayModel() {
-        return "PGM-" + id.toUpperCase(Locale.ROOT);
+    /** The basic part of a package, used to lay out the socket. */
+    public static McuType basePart(int pins) {
+        return pins == 8 ? T8 : S16;
     }
 
-    public static McuType forPinCount(int pins) {
-        for (var type : values()) if (type.pinCount == pins) return type;
-        return null;
-    }
+    public static final int[] PACKAGES = {8, 16};
 }

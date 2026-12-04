@@ -11,8 +11,8 @@ public enum PinMode {
     INPUT_PULLDOWN,
     /** Push-pull digital output. */
     OUTPUT,
-    /** Analog output: the averaged voltage of a PWM signal with the given duty cycle. */
-    PWM;
+    /** Analog output from the pin's DAC. */
+    ANALOG;
 
     public String luaName() {
         return name().toLowerCase(Locale.ROOT);

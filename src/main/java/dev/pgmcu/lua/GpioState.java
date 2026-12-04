@@ -11,7 +11,7 @@ public final class GpioState {
     public final McuType type;
 
     private final PinMode[] modes;
-    /** Output level: 0/1 for OUTPUT, duty cycle 0..1 for PWM. */
+    /** Output level: 0/1 for OUTPUT, the requested voltage for ANALOG. */
     private final double[] levels;
     private final double[] voltages;
     private final boolean[] digital;

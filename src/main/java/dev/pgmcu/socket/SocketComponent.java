@@ -6,17 +6,19 @@ import dev.pgmcu.chip.McuType;
 import dev.pgmcu.chip.MicrocontrollerItem;
 import dev.pgmcu.runtime.McuManager;
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.NotNull;
+import org.patryk3211.powergrid.circuits.circuitboard.CircuitBoardBlock;
 import org.patryk3211.powergrid.circuits.circuitboard.CircuitBoardBlockEntity;
 import org.patryk3211.powergrid.circuits.circuitboard.ComponentCircuitBuilder;
 import org.patryk3211.powergrid.circuits.components.IComponentGoggleInformation;
@@ -24,6 +26,7 @@ import org.patryk3211.powergrid.circuits.components.IInteractableComponent;
 import org.patryk3211.powergrid.circuits.components.OrientableComponent;
 import org.patryk3211.powergrid.circuits.components.properties.ComponentProperty;
 import org.patryk3211.powergrid.circuits.components.properties.IntProperty;
+import org.patryk3211.powergrid.circuits.components.properties.Orientation;
 import org.patryk3211.powergrid.circuits.schematic.ComponentFootprint;
 import org.patryk3211.powergrid.circuits.schematic.PlacedComponent;
 import org.patryk3211.powergrid.circuits.thermal.ThermalBuilder;
@@ -35,6 +38,9 @@ import java.util.List;
 
 /**
  * A DIP socket placed on a circuit board. Microcontrollers are plugged in and pulled out on the finished board.
+ * <p>
+ * The arrow (shown in the Circuit Design Table, rotate the socket to turn it) points at the board face where the
+ * socket's debug port is: a computer touching that face sees a {@code microcontroller} peripheral.
  * <p>
  * The chip itself is not stored in the schematic (so it can't be copied along with a schematic, or edited by the
  * client): it lives in {@link dev.pgmcu.runtime.ChipStorage}. The schematic only carries a display state.
@@ -49,32 +55,37 @@ public class SocketComponent extends OrientableComponent implements IInteractabl
     /** Display-only state; the server corrects it every tick. */
     public static final IntProperty STATE = new IntProperty(PgMcu.MOD_ID, "socket_state", STATE_EMPTY, 0, 4).hidden().unsafe().cast();
     /** Display-only: which chip is plugged in (index into {@link McuType#values()} + 1). */
-    public static final IntProperty CHIP = new IntProperty(PgMcu.MOD_ID, "socket_chip", 0, 0, 8).hidden().unsafe().cast();
+    public static final IntProperty CHIP = new IntProperty(PgMcu.MOD_ID, "socket_chip", 0, 0, 16).hidden().unsafe().cast();
+
+    /** The debug-port arrow of the unrotated footprint: towards pin 1's end of the socket. */
+    private static final Orientation BASE_ARROW = Orientation.UP;
 
     public final int pins;
-    public final McuType type;
+    /** Pin layout of this package (shared by every chip in it). */
+    public final McuType layout;
 
-    public SocketComponent(ComponentFootprint footprint, McuType type) {
+    public SocketComponent(ComponentFootprint footprint, int pins) {
         super(footprint);
-        this.type = type;
-        this.pins = type.pinCount;
+        this.pins = pins;
+        this.layout = McuType.basePart(pins);
     }
 
     /**
      * DIP footprint: two rows of pads, 3 cells apart. Pin 1 is the top-left pad, numbering runs down the left
      * side and back up the right side.
      */
-    public static ComponentFootprint buildFootprint(McuType type) {
-        int half = type.pinCount / 2;
+    public static ComponentFootprint buildFootprint(int pins) {
+        var type = McuType.basePart(pins);
+        int half = pins / 2;
         var b = new ComponentFootprint.Builder(4, half);
-        for (int pin = 1; pin <= type.pinCount; pin++) {
+        for (int pin = 1; pin <= pins; pin++) {
             int x, y;
             if (pin <= half) {
                 x = 0;
                 y = pin - 1;
             } else {
                 x = 3;
-                y = type.pinCount - pin;
+                y = pins - pin;
             }
             String name, shortName;
             if (pin == type.gndPin()) {
@@ -90,7 +101,16 @@ public class SocketComponent extends OrientableComponent implements IInteractabl
             }
             b.addPad(x, y, pin - 1, Component.literal(name), Component.literal(shortName));
         }
-        return b.withItem().withOutline().build();
+        return b.withItem().withOutline().withArrow(BASE_ARROW).build();
+    }
+
+    /** The board face that this socket's debug port is on. */
+    public Direction facing(PlacedComponent placed, BlockState boardState) {
+        return CircuitBoardBlock.getDirection(boardState, BASE_ARROW.rotate(placed.get(ORIENTATION)));
+    }
+
+    public boolean accepts(McuType chip) {
+        return chip.pinCount == pins;
     }
 
     @Override
@@ -103,15 +123,15 @@ public class SocketComponent extends OrientableComponent implements IInteractabl
     public void bake(@NotNull PlacedComponent placed, @NotNull ComponentCircuitBuilder builder, @NotNull ThermalBuilder.IEmitter thermals) {
         var nodes = new FloatingNode[pins];
         for (int i = 0; i < pins; i++) nodes[i] = builder.terminalNode(i);
-        var vcc = nodes[type.vccPin() - 1];
-        var gnd = nodes[type.gndPin() - 1];
+        var vcc = nodes[layout.vccPin() - 1];
+        var gnd = nodes[layout.gndPin() - 1];
 
         var supply = builder.connect((float) SocketCircuit.OPEN, vcc, gnd);
         placed.add(supply);
-        var high = new ElectricWire[type.gpioCount];
-        var low = new ElectricWire[type.gpioCount];
-        for (int g = 1; g <= type.gpioCount; g++) {
-            var pin = nodes[type.pinOfGpio(g) - 1];
+        var high = new ElectricWire[layout.gpioCount];
+        var low = new ElectricWire[layout.gpioCount];
+        for (int g = 1; g <= layout.gpioCount; g++) {
+            var pin = nodes[layout.pinOfGpio(g) - 1];
             high[g - 1] = builder.connect((float) SocketCircuit.OPEN, pin, vcc);
             low[g - 1] = builder.connect((float) SocketCircuit.OPEN, pin, gnd);
             placed.add(high[g - 1]);
@@ -134,7 +154,7 @@ public class SocketComponent extends OrientableComponent implements IInteractabl
         placed.onClientWorld(() -> world -> modelChanged(placed.getPos()));
     }
 
-    // ---- Interaction ----
+    // ---- Interaction: insert and remove chips only ----
 
     @Override
     public VoxelShape getShape(@NotNull PlacedComponent placed) {
@@ -145,11 +165,12 @@ public class SocketComponent extends OrientableComponent implements IInteractabl
     public InteractionResult use(CircuitBoardBlockEntity be, PlacedComponent placed, Player player) {
         var stack = player.getItemInHand(InteractionHand.MAIN_HAND);
         boolean hasChip = placed.get(STATE) != STATE_EMPTY;
+        boolean removing = stack.isEmpty() && player.isShiftKeyDown();
 
         if (!(be.getLevel() instanceof ServerLevel level)) {
             // Client: predict whether the server will do something, so the hand swings.
             if (stack.getItem() instanceof MicrocontrollerItem) return hasChip ? InteractionResult.FAIL : InteractionResult.SUCCESS;
-            return stack.isEmpty() && hasChip ? InteractionResult.SUCCESS : InteractionResult.PASS;
+            return removing && hasChip ? InteractionResult.SUCCESS : InteractionResult.PASS;
         }
 
         var manager = McuManager.get(level);
@@ -158,9 +179,9 @@ public class SocketComponent extends OrientableComponent implements IInteractabl
                 player.displayClientMessage(Component.translatable("pgmcu.message.socket_occupied").withStyle(ChatFormatting.RED), true);
                 return InteractionResult.FAIL;
             }
-            if (chip.getType() != type) {
+            if (!accepts(chip.getType())) {
                 player.displayClientMessage(Component.translatable("pgmcu.message.wrong_socket",
-                        chip.getType().displayModel(), chip.getType().pinCount, pins).withStyle(ChatFormatting.RED), true);
+                        chip.getType().model, chip.getType().pinCount, pins).withStyle(ChatFormatting.RED), true);
                 return InteractionResult.FAIL;
             }
             var inserted = player.isCreative() ? stack.copyWithCount(1) : stack.split(1);
@@ -170,15 +191,11 @@ public class SocketComponent extends OrientableComponent implements IInteractabl
             return InteractionResult.SUCCESS;
         }
 
-        if (stack.isEmpty() && manager.hasChip(placed)) {
-            if (player.isShiftKeyDown()) {
-                var removed = manager.removeChip(placed, this);
-                if (!removed.isEmpty() && !player.getInventory().add(removed)) player.drop(removed, false);
-                level.playSound(null, be.getBlockPos(), SoundEvents.STONE_BUTTON_CLICK_OFF, SoundSource.BLOCKS, 0.6f, 1.2f);
-                be.setChanged();
-            } else if (player instanceof ServerPlayer serverPlayer) {
-                manager.openConsole(serverPlayer, placed, this);
-            }
+        if (removing && manager.hasChip(placed)) {
+            var removed = manager.removeChip(placed, this);
+            if (!removed.isEmpty() && !player.getInventory().add(removed)) player.drop(removed, false);
+            level.playSound(null, be.getBlockPos(), SoundEvents.STONE_BUTTON_CLICK_OFF, SoundSource.BLOCKS, 0.6f, 1.2f);
+            be.setChanged();
             return InteractionResult.SUCCESS;
         }
         return InteractionResult.PASS;
@@ -196,7 +213,7 @@ public class SocketComponent extends OrientableComponent implements IInteractabl
             return true;
         }
         var chipType = McuType.values()[chip - 1];
-        tooltip.add(indent(Component.literal(chipType.displayModel()).withStyle(ChatFormatting.AQUA)));
+        tooltip.add(indent(Component.literal(chipType.model).withStyle(ChatFormatting.AQUA)));
         var status = switch (state) {
             case STATE_RUNNING -> Component.translatable("pgmcu.goggles.running").withStyle(ChatFormatting.GREEN);
             case STATE_BURNT -> Component.translatable("pgmcu.goggles.burnt").withStyle(ChatFormatting.RED);

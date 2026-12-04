@@ -7,13 +7,13 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
-/** The built-in wireless modem of the M28, attached as the computer's "back" peripheral. */
+/** The built-in wireless (T8W) or ender (S16E) modem, attached as the computer's "back" peripheral. */
 public class McuModem extends WirelessModemPeripheral {
     private final Level level;
     private final Vec3 position;
 
-    public McuModem(Level level, Vec3 position) {
-        super(new ModemState(), false);
+    public McuModem(Level level, Vec3 position, boolean ender) {
+        super(new ModemState(), ender);
         this.level = level;
         this.position = position;
     }
