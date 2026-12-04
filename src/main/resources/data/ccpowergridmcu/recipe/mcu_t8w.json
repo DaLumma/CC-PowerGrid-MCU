@@ -1,0 +1,23 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    " W ",
+    "GTG"
+  ],
+  "key": {
+    "W": {
+      "item": "computercraft:wireless_modem_normal"
+    },
+    "G": {
+      "item": "minecraft:gold_ingot"
+    },
+    "T": {
+      "item": "ccpowergridmcu:mcu_t8"
+    }
+  },
+  "result": {
+    "id": "ccpowergridmcu:mcu_t8w",
+    "count": 1
+  }
+}

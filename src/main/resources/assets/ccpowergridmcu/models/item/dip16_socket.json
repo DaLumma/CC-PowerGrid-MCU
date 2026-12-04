@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "ccpowergridmcu:item/dip16_socket"
+  }
+}

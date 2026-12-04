@@ -1,10 +1,10 @@
 -- PGM-T8W / PGM-S16E: expose the chip's pins over rednet so a normal computer can control the board.
---   On the computer:  rednet.send(id, { op = "write", pin = 3, value = true }, "pgmcu")
---                     rednet.send(id, { op = "read", pin = 5 }, "pgmcu")
+--   On the computer:  rednet.send(id, { op = "write", pin = 3, value = true }, "ccpowergridmcu")
+--                     rednet.send(id, { op = "read", pin = 5 }, "ccpowergridmcu")
 rednet.open("back") -- the built-in modem
 print("Listening as #" .. os.getComputerID())
 while true do
-  local sender, msg = rednet.receive("pgmcu")
+  local sender, msg = rednet.receive("ccpowergridmcu")
   if type(msg) == "table" then
     local ok, result = pcall(function()
       if msg.op == "write" then return gpio.write(msg.pin, msg.value)
@@ -16,6 +16,6 @@ while true do
       end
       error("unknown op")
     end)
-    rednet.send(sender, { ok = ok, result = result }, "pgmcu")
+    rednet.send(sender, { ok = ok, result = result }, "ccpowergridmcu")
   end
 end

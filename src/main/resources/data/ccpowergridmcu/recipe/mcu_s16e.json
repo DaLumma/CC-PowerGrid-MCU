@@ -1,0 +1,23 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    " E ",
+    "DSD"
+  ],
+  "key": {
+    "E": {
+      "item": "computercraft:wireless_modem_advanced"
+    },
+    "D": {
+      "item": "minecraft:diamond"
+    },
+    "S": {
+      "item": "ccpowergridmcu:mcu_s16"
+    }
+  },
+  "result": {
+    "id": "ccpowergridmcu:mcu_s16e",
+    "count": 1
+  }
+}

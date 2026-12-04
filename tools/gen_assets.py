@@ -1,9 +1,9 @@
-"""Generates textures, models and data files for pgmcu."""
+"""Generates textures, models and data files for ccpowergridmcu."""
 import json, os, random, sys
 from PIL import Image
 
 ROOT = sys.argv[1]
-A = os.path.join(ROOT, "src/main/resources/assets/pgmcu")
+A = os.path.join(ROOT, "src/main/resources/assets/ccpowergridmcu")
 D = os.path.join(ROOT, "src/main/resources/data")
 random.seed(42)
 
@@ -45,7 +45,7 @@ def cube(frm, to, tex, faces=("north", "east", "south", "west", "up", "down")):
 def component_models():
     for pins in PACKAGES:
         half = pins // 2
-        base = f"pgmcu:block/component/"
+        base = f"ccpowergridmcu:block/component/"
         tex = {"socket": base + "socket", "hole": base + "socket_hole", "chip": base + "chip",
                "burnt": base + "chip_burnt", "pin": base + "pin", "mark": base + "marking",
                "led": base + "led_green", "particle": base + "socket"}
@@ -124,12 +124,12 @@ for pins in PACKAGES:
 for name in [f"mcu_{c[0]}" for c in CHIPS] + [f"dip{p}_socket" for p in PACKAGES]:
     if True:
         save_json(os.path.join(A, f"models/item/{name}.json"),
-                  {"parent": "minecraft:item/generated", "textures": {"layer0": f"pgmcu:item/{name}"}})
+                  {"parent": "minecraft:item/generated", "textures": {"layer0": f"ccpowergridmcu:item/{name}"}})
 
 # ---------- data ----------
 values = []
 for pins in PACKAGES:
     name = f"dip{pins}_socket"
-    save_json(os.path.join(D, f"pgmcu/powergrid/component_items/{name}.json"), {"item": f"pgmcu:{name}"})
-    values.append(f"pgmcu:{name}")
+    save_json(os.path.join(D, f"ccpowergridmcu/powergrid/component_items/{name}.json"), {"item": f"ccpowergridmcu:{name}"})
+    values.append(f"ccpowergridmcu:{name}")
 save_json(os.path.join(D, "powergrid/tags/item/circuit_component.json"), {"replace": False, "values": values})

@@ -15,10 +15,10 @@ Targets Minecraft **1.21.1 / NeoForge**, Create: Power Grid **0.6.2+**, CC: Twea
 
 | Chip | Package | GPIO | ADC (`analogRead`) | DAC (`analogWrite`) | Modem | Flash | Supply (min / rated / burns above) |
 |---|---|---|---|---|---|---|---|
-| **PGM-T8** | DIP-8 | 6 | GPIO 1-2 | none | none | 16 KiB | 2 / 15 / 20 V |
-| **PGM-T8W** | DIP-8 | 6 | GPIO 1-2 | none | **Wireless** | 64 KiB | 2 / 15 / 20 V |
-| **PGM-S16** | DIP-16 | 14 | GPIO 1-6 | GPIO 7-10 | none | 64 KiB | 3 / 24 / 30 V |
-| **PGM-S16E** | DIP-16 | 14 | GPIO 1-6 | GPIO 7-10 | **Ender** | 256 KiB | 3 / 24 / 30 V |
+| **PGM-T8** | DIP-8 | 5 | GPIO 1-2 | none | none | 16 KiB | 2 / 15 / 20 V |
+| **PGM-T8W** | DIP-8 | 5 | GPIO 1-2 | none | **Wireless** | 64 KiB | 2 / 15 / 20 V |
+| **PGM-S16** | DIP-16 | 13 | GPIO 1-6 | GPIO 7-10 | none | 64 KiB | 3 / 24 / 30 V |
+| **PGM-S16E** | DIP-16 | 13 | GPIO 1-6 | GPIO 7-10 | **Ender** | 256 KiB | 3 / 24 / 30 V |
 
 The sockets are **DIP-8 Socket** and **DIP-16 Socket**, and both chips of a package fit its socket. The built-in modem is the chip's `back` peripheral, so `rednet.open("back")` works.
 
@@ -26,18 +26,32 @@ Item tooltips follow Create and Power Grid: *Hold [Shift]* shows a summary plus 
 
 ### Pinout
 
-The sockets follow the 74xx logic-chip convention. Pin 1 is top-left. Pins count down the left side and back up the right side. The last pin of the left row is **GND** and the last pin overall is **VCC**. All other pins are GPIOs, numbered in pin order. The Circuit Design Table shows each pad's function when you hover over it.
+Pins are numbered counter-clockwise from the top-left, as on a real DIP chip:
+
+* **Pin 1** is **RST**.
+* The last pin of the left row is **GND**.
+* The last pin overall is **VCC**.
+* All other pins are GPIOs, numbered in pin order.
+
+The Circuit Design Table shows each pad's function when you hover over it.
 
 ```
-        DIP-8                     DIP-16
+        DIP-8                      DIP-16
      ┌────╮────┐               ┌────╮────┐
- G1 ─┤1       8├─ VCC     G1  ─┤1      16├─ VCC
- G2 ─┤2       7├─ G6      G2  ─┤2      15├─ G14
- G3 ─┤3       6├─ G5      ...   ...      ...
-GND ─┤4       5├─ G4      G7  ─┤7      10├─ G9
-     └─────────┘          GND ─┤8       9├─ G8
+RST ─┤1       8├─ VCC     RST ─┤1      16├─ VCC
+ G1 ─┤2       7├─ G5      G1  ─┤2      15├─ G13
+ G2 ─┤3       6├─ G4      ...   ...      ...
+GND ─┤4       5├─ G3      G6  ─┤7      10├─ G8
+     └─────────┘          GND ─┤8       9├─ G7
                                └─────────┘
 ```
+
+**RST** is an active-low reset input with an internal 20 kΩ pull-up, so it can be left unconnected:
+
+* **Pulled low** (below 40 % of VCC): the chip is held in reset and all its pins float.
+* **Released:** the chip reboots. Releasing RST also starts a chip stopped with `mcuremote halt`.
+
+Wire a button to GND for a reset button, or drive RST from another circuit as a watchdog.
 
 ## How to use it
 
@@ -80,7 +94,7 @@ The pins are real elements in Power Grid's simulator, powered from the socket's 
 * **Pull-ups.** `input_pullup` and `input_pulldown` add a 20 kΩ resistor to VCC or to GND.
 * **Inputs.** `input` is high-impedance (10 MΩ). Digital reads go through a Schmitt trigger: a pin reads high above 60 % of VCC and low below 40 %.
 * **DAC outputs.** They drive the requested voltage, limited to 0 V…VCC, behind 25 Ω.
-* **Unpowered chips.** All pins float while the chip is unpowered or halted.
+* **Unpowered chips.** All pins float while the chip is unpowered, halted or held in reset.
 
 Reads return the value measured in the last game tick, and writes take effect on the next tick.
 
@@ -101,7 +115,7 @@ The `gpio` API exists only on microcontrollers, as a global.
 | `gpio.analogRead(pin)` | Pin voltage relative to GND, in volts (ADC pins). |
 | `gpio.analogWrite(pin, volts)` | Output a voltage (DAC pins). Switches the pin to analog. |
 | `gpio.supply()` | Supply voltage VCC−GND. |
-| `gpio.info()` | `{ model, pins, gpio, adc = {...}, dac = {...}, modem, flash, minVoltage, ratedVoltage, maxVoltage }` |
+| `gpio.info()` | `{ model, pins, gpio, resetPin, adc = {...}, dac = {...}, modem, flash, minVoltage, ratedVoltage, maxVoltage }` |
 
 **Event:** `"gpio", pin, level` is queued whenever a pin in an input mode changes its digital level.
 
@@ -117,8 +131,10 @@ All pins reset to `input` whenever the chip boots or shuts down. See [`examples/
 
 ## Building
 
+Mod ID `ccpowergridmcu`, Java package `net.dalumma.ccpowergridmcu`. For example, `/give @s ccpowergridmcu:mcu_t8`.
+
 ```
-./gradlew build                # jar in build/libs/
+./gradlew build                # build/libs/cc-powergrid-mcu-<version>.jar
 ./gradlew runClient            # dev client with Create, Power Grid and CC: Tweaked
 ./gradlew runGameTestServer    # in-game tests on real circuit boards
 ```
