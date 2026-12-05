@@ -15,6 +15,8 @@ public final class GpioState {
     private final double[] levels;
     private final double[] voltages;
     private final boolean[] digital;
+    /** Output shut down by overcurrent protection, until the program writes to the pin again. */
+    private final boolean[] faulted;
     private double supply;
 
     public GpioState(McuType type) {
@@ -23,6 +25,7 @@ public final class GpioState {
         levels = new double[type.gpioCount];
         voltages = new double[type.gpioCount];
         digital = new boolean[type.gpioCount];
+        faulted = new boolean[type.gpioCount];
         reset();
     }
 
@@ -30,6 +33,7 @@ public final class GpioState {
     public synchronized void reset() {
         java.util.Arrays.fill(modes, PinMode.INPUT);
         java.util.Arrays.fill(levels, 0);
+        java.util.Arrays.fill(faulted, false);
     }
 
     public synchronized PinMode mode(int gpio) {
@@ -43,13 +47,23 @@ public final class GpioState {
     public synchronized void set(int gpio, PinMode mode, double level) {
         modes[gpio - 1] = mode;
         levels[gpio - 1] = level;
+        faulted[gpio - 1] = false;
     }
 
     public synchronized void setMode(int gpio, PinMode mode) {
+        faulted[gpio - 1] = false;
         if (modes[gpio - 1] != mode) {
             modes[gpio - 1] = mode;
             levels[gpio - 1] = 0;
         }
+    }
+
+    public synchronized boolean faulted(int gpio) {
+        return faulted[gpio - 1];
+    }
+
+    public synchronized void fault(int gpio) {
+        faulted[gpio - 1] = true;
     }
 
     public synchronized double voltage(int gpio) {

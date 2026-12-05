@@ -6,10 +6,10 @@
   "item.ccpowergridmcu.mcu_s16e": "PGM-S16E Microcontroller",
   "item.ccpowergridmcu.dip8_socket": "DIP-8 Socket",
   "item.ccpowergridmcu.dip16_socket": "DIP-16 Socket",
-  "item.ccpowergridmcu.mcu_t8.tooltip.summary": "A tiny _Lua-programmable_ chip for _DIP-8 Sockets_ on circuit boards.",
-  "item.ccpowergridmcu.mcu_t8w.tooltip.summary": "A _PGM-T8_ with more flash and a built-in _Wireless Modem_. Fits _DIP-8 Sockets_.",
-  "item.ccpowergridmcu.mcu_s16.tooltip.summary": "A _Lua-programmable_ chip for _DIP-16 Sockets_, with more pins, analog inputs and analog outputs.",
-  "item.ccpowergridmcu.mcu_s16e.tooltip.summary": "A _PGM-S16_ with more flash and a built-in _Ender Modem_. Fits _DIP-16 Sockets_.",
+  "item.ccpowergridmcu.mcu_t8.tooltip.summary": "A tiny _Lua-programmable_ chip for _DIP-8 Sockets_ on circuit boards. Its pins are _logic level_: use a transistor to drive relays or lamps.",
+  "item.ccpowergridmcu.mcu_t8w.tooltip.summary": "A _PGM-T8_ with _industrial outputs_ that drive relays and lamps directly, more flash and a built-in _Wireless Modem_. Fits _DIP-8 Sockets_.",
+  "item.ccpowergridmcu.mcu_s16.tooltip.summary": "A _Lua-programmable_ chip for _DIP-16 Sockets_, with more pins, analog inputs and analog outputs. Its pins are _logic level_: use a transistor to drive relays or lamps.",
+  "item.ccpowergridmcu.mcu_s16e.tooltip.summary": "A _PGM-S16_ with _industrial outputs_ that drive relays and lamps directly, more flash and a built-in _Ender Modem_. Fits _DIP-16 Sockets_.",
   "item.ccpowergridmcu.dip8_socket.tooltip.summary": "A circuit component that holds a _DIP-8 microcontroller_. The _arrow_ points at the board face with its _debug port_.",
   "item.ccpowergridmcu.dip16_socket.tooltip.summary": "A circuit component that holds a _DIP-16 microcontroller_. The _arrow_ points at the board face with its _debug port_.",
   "item.ccpowergridmcu.mcu_t8.tooltip.condition1": "When in a Disk Drive",
@@ -58,5 +58,7 @@
   "ccpowergridmcu.goggles.hint": "Sneak + use with an empty hand to remove the chip",
   "ccpowergridmcu.component.property.socket_state": "State",
   "ccpowergridmcu.component.property.socket_chip": "Chip",
-  "ccpowergridmcu.goggles.reset": "Held in reset (RST low)"
+  "ccpowergridmcu.goggles.reset": "Held in reset (RST low)",
+  "ccpowergridmcu.tooltip.pin_current": "Max current per pin:",
+  "ccpowergridmcu.tooltip.pin_current.value": "%s (then shuts the pin off)"
 }

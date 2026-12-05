@@ -160,6 +160,75 @@ public class McuGameTests {
         });
     }
 
+    /**
+     * Logic-level vs industrial outputs: a 9 V relay coil (67.5 ohm, pulls in at 133 mA) on a 12 V board.
+     * The T8's 25 ohm pin can't pull it in; the T8W's 1 ohm output can.
+     */
+    @GameTest(template = "empty", timeoutTicks = 6000)
+    public static void outputStrengthByTier(GameTestHelper helper) throws IOException {
+        var weak = build(helper, McuType.T8, "gpio.write(1, true) while true do os.pullEvent() end");
+        helper.succeedWhen(() -> {
+            if (powerUp(helper, weak, 12f)) {
+                var c = weak.circuit();
+                var pin = c.pins[weak.type().pinOfGpio(1) - 1];
+                pin.getNetwork().addWire(new org.patryk3211.powergrid.electricity.sim.ElectricWire(67.5, pin, c.pins[weak.type().gndPin() - 1]));
+            }
+            helper.assertTrue(weak.placed().get(SocketComponent.STATE) == SocketComponent.STATE_RUNNING, "chip not running");
+            double i = weak.v(weak.type().pinOfGpio(1)) / 67.5;
+            helper.assertTrue(i > 0.1, "pin not driven yet: " + i);
+            CcPowerGridMcu.LOGGER.info("T8 into 67.5 ohm: {} A", i);
+            helper.assertTrue(i < 0.133, "a T8 logic pin should not reach the relay's 133 mA, got " + i);
+        });
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 6000)
+    public static void industrialOutputDrivesRelayCoil(GameTestHelper helper) throws IOException {
+        var strong = build(helper, McuType.T8W, "gpio.write(1, true) while true do os.pullEvent() end");
+        helper.succeedWhen(() -> {
+            if (powerUp(helper, strong, 12f)) {
+                var c = strong.circuit();
+                var pin = c.pins[strong.type().pinOfGpio(1) - 1];
+                pin.getNetwork().addWire(new org.patryk3211.powergrid.electricity.sim.ElectricWire(67.5, pin, c.pins[strong.type().gndPin() - 1]));
+            }
+            helper.assertTrue(strong.placed().get(SocketComponent.STATE) == SocketComponent.STATE_RUNNING, "chip not running");
+            double i = strong.v(strong.type().pinOfGpio(1)) / 67.5;
+            CcPowerGridMcu.LOGGER.info("T8W into 67.5 ohm: {} A", i);
+            helper.assertTrue(i > 0.17, "a T8W output should drive ~175 mA, got " + i);
+        });
+    }
+
+    /** A shorted industrial output shuts off, reports a fault, and comes back when the program writes it again. */
+    @GameTest(template = "empty", timeoutTicks = 200_000)
+    public static void overCurrentShutsPinOff(GameTestHelper helper) throws IOException {
+        var s = build(helper, McuType.S16E, """
+                gpio.write(1, true)
+                local _, pin = os.pullEvent("gpio_fault")
+                print("fault on " .. pin .. " " .. tostring(gpio.isFaulted(pin)))
+                while true do os.pullEvent() end
+                """);
+        var shorted = new boolean[1];
+        helper.succeedWhen(() -> {
+            if (powerUp(helper, s, 24f)) shorted[0] = false;
+            var c = s.circuit();
+            helper.assertTrue(s.placed().get(SocketComponent.STATE) == SocketComponent.STATE_RUNNING, "chip not running");
+            if (!shorted[0]) {
+                helper.assertTrue(s.v(s.type().pinOfGpio(1)) > 23, "GPIO1 not high yet");
+                var pin = c.pins[s.type().pinOfGpio(1) - 1];
+                // 1 ohm to GND: 12 A, way over the S16E's 1 A rating.
+                pin.getNetwork().addWire(new org.patryk3211.powergrid.electricity.sim.ElectricWire(1.0, pin, c.pins[s.type().gndPin() - 1]));
+                shorted[0] = true;
+                helper.fail("shorted");
+            }
+            helper.assertTrue(c.high[0].getResistance() == SocketCircuit.OPEN, "faulted output still driven");
+            try {
+                var text = screen(debugPort(helper, s));
+                helper.assertTrue(text.contains("fault on 1 true"), "no gpio_fault event:\n" + text);
+            } catch (LuaException e) {
+                throw new RuntimeException(e);
+            }
+        });
+    }
+
     /** The S16's DAC outputs the requested voltage. */
     @GameTest(template = "empty", timeoutTicks = 6000)
     public static void dacOutputsVoltage(GameTestHelper helper) throws IOException {

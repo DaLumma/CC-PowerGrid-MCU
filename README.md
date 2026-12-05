@@ -13,12 +13,19 @@ Targets Minecraft **1.21.1 / NeoForge**, Create: Power Grid **0.6.2+**, CC: Twea
 
 ## The parts
 
-| Chip | Package | GPIO | ADC (`analogRead`) | DAC (`analogWrite`) | Modem | Flash | Supply (min / rated / burns above) |
-|---|---|---|---|---|---|---|---|
-| **PGM-T8** | DIP-8 | 5 | GPIO 1-2 | none | none | 16 KiB | 2 / 15 / 20 V |
-| **PGM-T8W** | DIP-8 | 5 | GPIO 1-2 | none | **Wireless** | 64 KiB | 2 / 15 / 20 V |
-| **PGM-S16** | DIP-16 | 13 | GPIO 1-6 | GPIO 7-10 | none | 64 KiB | 3 / 24 / 30 V |
-| **PGM-S16E** | DIP-16 | 13 | GPIO 1-6 | GPIO 7-10 | **Ender** | 256 KiB | 3 / 24 / 30 V |
+| Chip | Package | GPIO | Outputs | ADC (`analogRead`) | DAC (`analogWrite`) | Modem | Flash | Supply (min / rated / burns above) |
+|---|---|---|---|---|---|---|---|---|
+| **PGM-T8** | DIP-8 | 5 | logic, 25 Ω | GPIO 1-2 | none | none | 16 KiB | 2 / 15 / 20 V |
+| **PGM-T8W** | DIP-8 | 5 | **industrial, 1 Ω, 0.5 A** | GPIO 1-2 | none | **Wireless** | 64 KiB | 2 / 15 / 20 V |
+| **PGM-S16** | DIP-16 | 13 | logic, 25 Ω | GPIO 1-6 | GPIO 7-10 | none | 64 KiB | 3 / 24 / 30 V |
+| **PGM-S16E** | DIP-16 | 13 | **industrial, 1 Ω, 1 A** | GPIO 1-6 | GPIO 7-10 | **Ender** | 256 KiB | 3 / 24 / 30 V |
+
+**Logic vs industrial outputs:**
+
+* **Basic chips (T8, S16):** logic-level pins with about 25 Ω output resistance, like an AVR (the chip in an Arduino). They can switch a transistor, a high-impedance input or a neon bulb. Most Power Grid loads (relay coils, lamps, CRT coils) need a driver transistor in between.
+* **Upgraded chips (T8W, S16E):** industrial outputs like a PLC's, at about 1 Ω, rated 0.5 A (T8W) or 1 A (S16E) per pin. They drive relay coils and lamps directly. Above the rating for 3 ticks, a pin shuts itself off (see [`gpio.isFaulted`](#gpioisfaultedpin)).
+
+Power Grid relays pull in at their full rated voltage, so set a relay's threshold a little below your supply voltage, for example a 9 V relay on a 12 V board.
 
 The sockets are **DIP-8 Socket** and **DIP-16 Socket**, and both chips of a package fit its socket. The built-in modem is the chip's `back` peripheral, so `rednet.open("back")` works.
 
@@ -83,10 +90,11 @@ The debug port is also a normal peripheral of type **`microcontroller`**, so you
 The pins are real elements in Power Grid's simulator, powered from the socket's own VCC and GND pins:
 
 * **Supply draw.** An installed chip draws current from VCC to GND. The tooltip shows the current at rated voltage.
-* **Outputs.** Digital outputs are push-pull drivers with 25 Ω on-resistance. A high pin sources current from VCC and a low pin sinks to GND, so a heavy load pulls the level down.
+* **Outputs.** Digital outputs are push-pull drivers: 25 Ω on the T8/S16, 1 Ω on the T8W/S16E. A high pin sources current from VCC and a low pin sinks to GND, so a heavy load pulls the level down.
+* **Overcurrent (T8W/S16E).** An output above its rating (0.5 A / 1 A) for 3 ticks shuts down and floats until the program writes to it again.
 * **Pull-ups.** `input_pullup` and `input_pulldown` add a 20 kΩ resistor to VCC or to GND.
 * **Inputs.** `input` is high-impedance (10 MΩ). Digital reads go through a Schmitt trigger: a pin reads high above 60 % of VCC and low below 40 %.
-* **DAC outputs.** They drive the requested voltage, limited to 0 V…VCC, behind 25 Ω.
+* **DAC outputs.** They drive the requested voltage, limited to 0 V…VCC, behind the chip's output resistance.
 * **Unpowered chips.** All pins float while the chip is unpowered, halted or held in reset.
 
 Reads return the value measured in the last game tick, and writes take effect on the next tick.
@@ -124,7 +132,7 @@ Errors on an unknown mode, or on `"analog"` for a pin without a DAC. Setting the
 Returns the pin's current mode as one of the strings above.
 
 #### `gpio.write(pin, value)`
-Drives the pin high or low and switches it to `"output"`. `value` is a boolean or a number, where any non-zero number means high. A high pin is connected to VCC and a low one to GND, each through 25 Ω.
+Drives the pin high or low and switches it to `"output"`. `value` is a boolean or a number, where any non-zero number means high. A high pin is connected to VCC and a low one to GND, through the chip's output resistance (25 Ω or 1 Ω).
 
 #### `gpio.toggle(pin)`
 Inverts an output pin and returns the new level (`true` = high). A pin that isn't an output becomes an output driven high.
@@ -136,7 +144,10 @@ Returns the digital level actually on the pin (`true` = high). It works in any m
 Returns the pin's voltage relative to the chip's GND pin, in volts. Only on pins with an ADC: GPIO 1–2 on the T8/T8W, GPIO 1–6 on the S16/S16E. Errors on other pins.
 
 #### `gpio.analogWrite(pin, volts)`
-Outputs a voltage from the pin's DAC and switches the pin to `"analog"`. Only on pins with a DAC: GPIO 7–10 on the S16/S16E (the T8 and T8W have none). The output is limited to 0 V … supply voltage, behind 25 Ω. Errors on other pins or on a value that isn't a number.
+Outputs a voltage from the pin's DAC and switches the pin to `"analog"`. Only on pins with a DAC: GPIO 7–10 on the S16/S16E (the T8 and T8W have none). The output is limited to 0 V … supply voltage, behind the chip's output resistance. Errors on other pins or on a value that isn't a number.
+
+#### `gpio.isFaulted(pin)`
+Returns `true` if the pin's output was shut down by overcurrent protection. This only happens on the T8W and S16E. A faulted pin floats until the program writes to it again with `write`, `toggle`, `analogWrite` or `mode`, which also clears the fault. If the overload is still there, the pin trips again.
 
 #### `gpio.supply()`
 Returns the chip's supply voltage (VCC − GND), in volts.
@@ -151,6 +162,8 @@ Returns a table describing the chip:
   modem = "none",            -- "none", "wireless" or "ender"
   flash = 65536,             -- bytes
   minVoltage = 3, ratedVoltage = 24, maxVoltage = 30,
+  outputResistance = 25,     -- ohms (1 on the T8W/S16E)
+  maxPinCurrent = nil,       -- amps; 0.5 / 1 on the T8W/S16E, nil when unprotected
 }
 ```
 
@@ -164,6 +177,9 @@ while true do
   print("GPIO " .. pin .. " is now " .. (level and "high" or "low"))
 end
 ```
+
+#### Event: `gpio_fault`
+`"gpio_fault", pin` is queued when an industrial output (T8W/S16E) shuts down from overcurrent.
 
 #### Timing and reset
 * **Reads** return what was measured during the last game tick.

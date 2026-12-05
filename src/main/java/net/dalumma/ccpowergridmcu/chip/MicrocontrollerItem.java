@@ -114,7 +114,11 @@ public class MicrocontrollerItem extends Item implements IMedia, IHaveElectricPr
         Voltage.min((float) type.minVoltage, player, tooltip);
         Voltage.max((float) type.burnVoltage, player, tooltip);
         Stats.line(tooltip, "ccpowergridmcu.tooltip.supply_current", Stats.current(type.ratedVoltage / type.supplyResistance), ChatFormatting.DARK_AQUA);
-        Stats.line(tooltip, "ccpowergridmcu.tooltip.output_resistance", Stats.resistance(McuRuntime.R_ON), ChatFormatting.DARK_AQUA);
+        Stats.line(tooltip, "ccpowergridmcu.tooltip.output_resistance", Stats.resistance(type.outputResistance), ChatFormatting.DARK_AQUA);
+        if (type.hasPowerOutputs()) {
+            Stats.line(tooltip, "ccpowergridmcu.tooltip.pin_current", Component.translatable("ccpowergridmcu.tooltip.pin_current.value",
+                    Stats.current(type.maxPinCurrent)), ChatFormatting.RED);
+        }
         Stats.line(tooltip, "ccpowergridmcu.tooltip.pull_resistance", Stats.resistance(McuRuntime.R_PULL), ChatFormatting.DARK_AQUA);
 
         Stats.line(tooltip, "ccpowergridmcu.tooltip.gpio", Component.translatable("ccpowergridmcu.tooltip.gpio.value", type.gpioCount, type.pinCount), ChatFormatting.GOLD);

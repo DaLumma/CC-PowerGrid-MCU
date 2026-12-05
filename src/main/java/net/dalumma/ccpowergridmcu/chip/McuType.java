@@ -13,10 +13,12 @@ import java.util.List;
  * Every other pin is a general-purpose I/O pin, numbered GPIO 1..n in physical pin order.
  */
 public enum McuType {
-    T8("t8", "PGM-T8", 8, 16 * 1024, 2.0, 15.0, 20.0, 1000.0, Modem.NONE),
-    T8W("t8w", "PGM-T8W", 8, 64 * 1024, 2.0, 15.0, 20.0, 500.0, Modem.WIRELESS),
-    S16("s16", "PGM-S16", 16, 64 * 1024, 3.0, 24.0, 30.0, 500.0, Modem.NONE),
-    S16E("s16e", "PGM-S16E", 16, 256 * 1024, 3.0, 24.0, 30.0, 250.0, Modem.ENDER);
+    // Basic parts: logic-level CMOS pins (about what an AVR has), so loads need a driver transistor.
+    T8("t8", "PGM-T8", 8, 16 * 1024, 2.0, 15.0, 20.0, 1000.0, Modem.NONE, 25.0, 0),
+    S16("s16", "PGM-S16", 16, 64 * 1024, 3.0, 24.0, 30.0, 500.0, Modem.NONE, 25.0, 0),
+    // Upgraded parts: industrial (PLC-style) outputs that drive relays and lamps directly, with overcurrent shutdown.
+    T8W("t8w", "PGM-T8W", 8, 64 * 1024, 2.0, 15.0, 20.0, 500.0, Modem.WIRELESS, 1.0, 0.5),
+    S16E("s16e", "PGM-S16E", 16, 256 * 1024, 3.0, 24.0, 30.0, 250.0, Modem.ENDER, 1.0, 1.0);
 
     public enum Modem {
         NONE, WIRELESS, ENDER
@@ -37,11 +39,15 @@ public enum McuType {
     /** Equivalent resistance between VCC and GND while the chip is installed (its quiescent draw). */
     public final double supplyResistance;
     public final Modem modem;
+    /** On-resistance of a pin's output drivers (digital and analog). */
+    public final double outputResistance;
+    /** Current per pin above which the output shuts down, or 0 for unprotected logic-level pins. */
+    public final double maxPinCurrent;
 
     private final int[] gpioToPin;
 
     McuType(String id, String model, int pinCount, long flashSize, double minVoltage, double ratedVoltage,
-            double burnVoltage, double supplyResistance, Modem modem) {
+            double burnVoltage, double supplyResistance, Modem modem, double outputResistance, double maxPinCurrent) {
         this.id = id;
         this.model = model;
         this.pinCount = pinCount;
@@ -52,6 +58,8 @@ public enum McuType {
         this.burnVoltage = burnVoltage;
         this.supplyResistance = supplyResistance;
         this.modem = modem;
+        this.outputResistance = outputResistance;
+        this.maxPinCurrent = maxPinCurrent;
 
         gpioToPin = new int[gpioCount];
         int gpio = 0;
@@ -112,6 +120,10 @@ public enum McuType {
     }
 
     /** The basic part of a package, used to lay out the socket. */
+    public boolean hasPowerOutputs() {
+        return maxPinCurrent > 0;
+    }
+
     public static McuType basePart(int pins) {
         return pins == 8 ? T8 : S16;
     }

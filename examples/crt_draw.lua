@@ -8,7 +8,9 @@
 -- one per game tick, joined by straight lines. So this program traces a shape as a path,
 -- moving the beam to the next corner every tick, over and over.
 --
--- Wiring (S16 or S16E, VCC = 24 V; more supply voltage = bigger picture, see SCALE below):
+-- Wiring (S16 or S16E at 24 V). Picture size: the CRT needs +-0.5 A through its 40 ohm coils for the screen
+-- edge, about 41 V between the X and Y pins, so at 24 V the picture fills ~55% of the screen with an
+-- S16E (1 ohm outputs) and ~35% with an S16 (25 ohm outputs).
 --   GPIO 7 (DAC)  ->  CRT "X Deflection"
 --   GPIO 8 (DAC)  ->  CRT "Y Deflection"
 --   GPIO 9 (DAC)  ->  CRT "Deflection Common"
@@ -24,8 +26,9 @@ local BLANK_PIN = nil       -- 11 to enable blanking (see above)
 local FLIP_X, FLIP_Y = false, false
 local MAX_POINTS = 95       -- keep a frame within the CRT's trail (crtPointCount, 100 by default)
 
--- Electrical constants: DAC output resistance, CRT coil resistance, coil current for full deflection.
-local R_OUT, R_COIL, I_FULL = 25, 40, 0.5
+-- Electrical constants: the chip's output resistance (25 ohm on the S16, 1 ohm on the S16E),
+-- CRT coil resistance, and coil current for full deflection.
+local R_OUT, R_COIL, I_FULL = gpio.info().outputResistance, 40, 0.5
 
 for _, pin in ipairs({ X_PIN, Y_PIN, COMMON_PIN }) do
     local ok = false
@@ -42,7 +45,7 @@ end
 
 --- Put the beam at (x, y), both from -1 to 1 (fractions of the usable area).
 -- Solves the little resistor network so the coil currents come out exactly right: X and Y share the
--- Common pin's 25 ohm output, so without correcting for it, moving X would also nudge Y.
+-- Common pin's output resistance, so without correcting for it, moving X would also nudge Y.
 local function beam(x, y, scale)
     if FLIP_X then x = -x end
     if FLIP_Y then y = -y end

@@ -164,6 +164,19 @@ public class GpioApi implements ILuaAPI {
     }
 
     /**
+     * Whether a pin's output was shut down by overcurrent protection (PGM-T8W / PGM-S16E only). A faulted pin
+     * floats until the program writes to it again ({@code write}, {@code toggle}, {@code analogWrite} or
+     * {@code mode}). A {@code "gpio_fault", pin} event is queued when it happens.
+     *
+     * @param pin The GPIO number.
+     * @return Whether the pin is shut down.
+     */
+    @LuaFunction
+    public final boolean isFaulted(int pin) throws LuaException {
+        return state.faulted(checkPin(pin));
+    }
+
+    /**
      * @return The chip's supply voltage (VCC - GND), in volts.
      */
     @LuaFunction
@@ -196,6 +209,8 @@ public class GpioApi implements ILuaAPI {
         info.put("minVoltage", type.minVoltage);
         info.put("ratedVoltage", type.ratedVoltage);
         info.put("maxVoltage", type.burnVoltage);
+        info.put("outputResistance", type.outputResistance);
+        if (type.hasPowerOutputs()) info.put("maxPinCurrent", type.maxPinCurrent);
         return info;
     }
 }

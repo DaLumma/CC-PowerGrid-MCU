@@ -35,10 +35,10 @@ import java.util.Set;
  * between its {@code gpio} API and the socket's simulated pins.
  */
 public final class McuRuntime {
-    /** Output driver on-resistance. */
-    public static final double R_ON = 25;
     /** Internal pull-up / pull-down resistance. */
     public static final double R_PULL = 20_000;
+    /** Ticks of overcurrent before a protected output shuts down. */
+    private static final int FAULT_TICKS = 3;
     /** Ticks of over-voltage the chip survives. */
     private static final int BURN_TICKS = 5;
     /** File that {@code mcuremote run} leaves for the chip's ROM autorun to execute on the next boot. */
@@ -69,6 +69,7 @@ public final class McuRuntime {
     /** Power came up or RST was released: start the computer as soon as it is fully off. */
     private boolean startPending;
     private int overVoltageTicks;
+    private final int[] overCurrentTicks;
     private boolean burnt;
 
     McuRuntime(ServerLevel level, SocketKey key, McuType type, ItemStack stack, Vec3 position) {
@@ -78,6 +79,7 @@ public final class McuRuntime {
         this.stack = stack;
         this.burnt = MicrocontrollerItem.isBurnt(stack);
         this.gpio = new GpioState(type);
+        this.overCurrentTicks = new int[type.gpioCount];
 
         int id = MicrocontrollerItem.getOrCreateFlashId(level.getServer(), stack);
         var props = ServerComputer.properties(id, ComputerFamily.NORMAL)
@@ -185,6 +187,7 @@ public final class McuRuntime {
                     computer.queueEvent("gpio", new Object[]{g, gpio.digital(g)});
                 }
             }
+            if (type.hasPowerOutputs()) checkOverCurrent(circuit);
             apply(circuit, vcc);
         }
 
@@ -197,33 +200,52 @@ public final class McuRuntime {
         return dirty;
     }
 
+    /** Protected outputs shut down after a few ticks above their current rating. */
+    private void checkOverCurrent(SocketCircuit circuit) {
+        for (int g = 1; g <= type.gpioCount; g++) {
+            double current = Math.max(Math.abs(circuit.high[g - 1].current()), Math.abs(circuit.low[g - 1].current()));
+            if (!Double.isFinite(current) || current <= type.maxPinCurrent || gpio.faulted(g)) {
+                overCurrentTicks[g - 1] = 0;
+                continue;
+            }
+            if (++overCurrentTicks[g - 1] >= FAULT_TICKS) {
+                overCurrentTicks[g - 1] = 0;
+                gpio.fault(g);
+                if (computer.isOn()) computer.queueEvent("gpio_fault", new Object[]{g});
+            }
+        }
+    }
+
     private void apply(SocketCircuit circuit, double vcc) {
         SocketCircuit.set(circuit.supply, burnt ? SocketCircuit.OPEN : type.supplyResistance);
         SocketCircuit.set(circuit.resetPullUp, burnt ? SocketCircuit.OPEN : R_PULL);
         boolean active = powered && !inReset && computer.isOn();
+        double rOn = type.outputResistance;
         for (int g = 1; g <= type.gpioCount; g++) {
             double high = SocketCircuit.OPEN, low = SocketCircuit.OPEN;
-            if (active) {
-                PinMode mode;
-                double level;
-                synchronized (gpio) {
-                    mode = gpio.mode(g);
-                    level = gpio.level(g);
-                }
+            boolean faulted;
+            PinMode mode;
+            double level;
+            synchronized (gpio) {
+                faulted = gpio.faulted(g);
+                mode = gpio.mode(g);
+                level = gpio.level(g);
+            }
+            if (active && !faulted) {
                 switch (mode) {
                     case INPUT -> {
                     }
                     case INPUT_PULLUP -> high = R_PULL;
                     case INPUT_PULLDOWN -> low = R_PULL;
                     case OUTPUT -> {
-                        if (level > 0.5) high = R_ON;
-                        else low = R_ON;
+                        if (level > 0.5) high = rOn;
+                        else low = rOn;
                     }
                     case ANALOG -> {
-                        // Resistive divider between the rails: Thevenin equivalent is (ratio * VCC) behind R_ON.
+                        // Resistive divider between the rails: Thevenin equivalent is (ratio * VCC) behind rOn.
                         double ratio = vcc > 0 ? Math.min(1, level / vcc) : 0;
-                        high = ratio <= 0 ? SocketCircuit.OPEN : Math.min(SocketCircuit.OPEN, R_ON / ratio);
-                        low = ratio >= 1 ? SocketCircuit.OPEN : Math.min(SocketCircuit.OPEN, R_ON / (1 - ratio));
+                        high = ratio <= 0 ? SocketCircuit.OPEN : Math.min(SocketCircuit.OPEN, rOn / ratio);
+                        low = ratio >= 1 ? SocketCircuit.OPEN : Math.min(SocketCircuit.OPEN, rOn / (1 - ratio));
                     }
                 }
             }
