@@ -31,6 +31,7 @@ import org.patryk3211.powergrid.circuits.schematic.ComponentFootprint;
 import org.patryk3211.powergrid.circuits.schematic.PlacedComponent;
 import org.patryk3211.powergrid.circuits.thermal.ThermalBuilder;
 import org.patryk3211.powergrid.electricity.sim.ElectricWire;
+import org.patryk3211.powergrid.electricity.sim.node.CurrentSourceWire;
 import org.patryk3211.powergrid.electricity.sim.node.FloatingNode;
 
 import java.util.Collection;
@@ -136,14 +137,20 @@ public class SocketComponent extends OrientableComponent implements IInteractabl
         placed.add(resetPullUp);
         var high = new ElectricWire[layout.gpioCount];
         var low = new ElectricWire[layout.gpioCount];
+        var dac = new CurrentSourceWire[layout.gpioCount];
         for (int g = 1; g <= layout.gpioCount; g++) {
             var pin = nodes[layout.pinOfGpio(g) - 1];
             high[g - 1] = builder.connect((float) SocketCircuit.OPEN, pin, vcc);
             low[g - 1] = builder.connect((float) SocketCircuit.OPEN, pin, gnd);
             placed.add(high[g - 1]);
             placed.add(low[g - 1]);
+            if (layout.hasDac(g)) {
+                dac[g - 1] = new CurrentSourceWire(pin, gnd, SocketCircuit.OPEN_CONDUCTANCE);
+                builder.add(dac[g - 1]);
+                placed.add(dac[g - 1]);
+            }
         }
-        placed.customData = new SocketCircuit(nodes, supply, resetPullUp, high, low);
+        placed.customData = new SocketCircuit(nodes, supply, resetPullUp, high, low, dac);
     }
 
     @Override

@@ -70,6 +70,8 @@ public final class McuRuntime {
     private boolean startPending;
     private int overVoltageTicks;
     private final int[] overCurrentTicks;
+    /** Voltage each DAC is driving (relative to GND), NaN when off. */
+    private final double[] dacVolts;
     private boolean burnt;
 
     McuRuntime(ServerLevel level, SocketKey key, McuType type, ItemStack stack, Vec3 position) {
@@ -80,6 +82,8 @@ public final class McuRuntime {
         this.burnt = MicrocontrollerItem.isBurnt(stack);
         this.gpio = new GpioState(type);
         this.overCurrentTicks = new int[type.gpioCount];
+        this.dacVolts = new double[type.gpioCount];
+        java.util.Arrays.fill(dacVolts, Double.NaN);
 
         int id = MicrocontrollerItem.getOrCreateComputerId(level.getServer(), stack);
         var props = ServerComputer.properties(id, ComputerFamily.NORMAL)
@@ -187,7 +191,7 @@ public final class McuRuntime {
                     computer.queueEvent("gpio", new Object[]{g, gpio.digital(g)});
                 }
             }
-            if (type.hasPowerOutputs()) checkOverCurrent(circuit);
+            if (type.hasPowerOutputs()) checkOverCurrent(circuit, gnd);
             apply(circuit, vcc);
         }
 
@@ -201,9 +205,14 @@ public final class McuRuntime {
     }
 
     /** Protected outputs shut down after a few ticks above their current rating. */
-    private void checkOverCurrent(SocketCircuit circuit) {
+    private void checkOverCurrent(SocketCircuit circuit, double gnd) {
         for (int g = 1; g <= type.gpioCount; g++) {
             double current = Math.max(Math.abs(circuit.high[g - 1].current()), Math.abs(circuit.low[g - 1].current()));
+            if (!Double.isNaN(dacVolts[g - 1])) {
+                // DAC: load current = (target - pin voltage) / output resistance.
+                double pin = circuit.pins[type.pinOfGpio(g) - 1].getVoltage() - gnd;
+                current = Math.max(current, Math.abs(dacVolts[g - 1] - pin) / type.outputResistance);
+            }
             if (!Double.isFinite(current) || current <= type.maxPinCurrent || gpio.faulted(g)) {
                 overCurrentTicks[g - 1] = 0;
                 continue;
@@ -222,7 +231,7 @@ public final class McuRuntime {
         boolean active = powered && !inReset && computer.isOn();
         double rOn = type.outputResistance;
         for (int g = 1; g <= type.gpioCount; g++) {
-            double high = SocketCircuit.OPEN, low = SocketCircuit.OPEN;
+            double high = SocketCircuit.OPEN, low = SocketCircuit.OPEN, dacOut = Double.NaN;
             boolean faulted;
             PinMode mode;
             double level;
@@ -241,16 +250,14 @@ public final class McuRuntime {
                         if (level > 0.5) high = rOn;
                         else low = rOn;
                     }
-                    case ANALOG -> {
-                        // Resistive divider between the rails: Thevenin equivalent is (ratio * VCC) behind rOn.
-                        double ratio = vcc > 0 ? Math.min(1, level / vcc) : 0;
-                        high = ratio <= 0 ? SocketCircuit.OPEN : Math.min(SocketCircuit.OPEN, rOn / ratio);
-                        low = ratio >= 1 ? SocketCircuit.OPEN : Math.min(SocketCircuit.OPEN, rOn / (1 - ratio));
-                    }
+                    case ANALOG -> dacOut = Math.max(0, Math.min(level, vcc)); // can't leave the rails
                 }
             }
             SocketCircuit.set(circuit.high[g - 1], high);
             SocketCircuit.set(circuit.low[g - 1], low);
+            var dac = circuit.dac[g - 1];
+            if (dac != null) SocketCircuit.setDac(dac, dacOut, rOn);
+            dacVolts[g - 1] = dacOut;
         }
     }
 
@@ -261,6 +268,7 @@ public final class McuRuntime {
         SocketCircuit.set(circuit.resetPullUp, SocketCircuit.OPEN);
         for (var wire : circuit.high) SocketCircuit.set(wire, SocketCircuit.OPEN);
         for (var wire : circuit.low) SocketCircuit.set(wire, SocketCircuit.OPEN);
+        for (var dac : circuit.dac) if (dac != null) SocketCircuit.setDac(dac, Double.NaN, 1);
     }
 
     private void burn(PlacedComponent placed) {

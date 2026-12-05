@@ -94,7 +94,7 @@ The pins are real elements in Power Grid's simulator, powered from the socket's 
 * **Overcurrent (T8W/S16E).** An output above its rating (0.5 A / 1 A) for 3 ticks shuts down and floats until the program writes to it again.
 * **Pull-ups.** `input_pullup` and `input_pulldown` add a 20 kΩ resistor to VCC or to GND.
 * **Inputs.** `input` is high-impedance (10 MΩ). Digital reads go through a Schmitt trigger: a pin reads high above 60 % of VCC and low below 40 %.
-* **DAC outputs.** They drive the requested voltage, limited to 0 V…VCC, behind the chip's output resistance.
+* **DAC outputs.** They drive the requested voltage, limited to 0 V…VCC, behind the chip's output resistance. A DAC pin is a voltage source referenced to GND, so it has no internal path from VCC to GND (no shoot-through current). The current it sources isn't taken from VCC.
 * **Unpowered chips.** All pins float while the chip is unpowered, halted or held in reset.
 
 Reads return the value measured in the last game tick, and writes take effect on the next tick.

@@ -229,6 +229,89 @@ public class McuGameTests {
         });
     }
 
+    /**
+     * An S16E DAC output holds its voltage without tripping its overcurrent protection, and doesn't burn
+     * current from VCC to GND inside the chip: the supply only sees the chip's own draw.
+     */
+    @GameTest(template = "empty", timeoutTicks = 200_000)
+    public static void dacHasNoShootThrough(GameTestHelper helper) throws IOException {
+        var s = build(helper, McuType.S16E, """
+                for pin = 7, 10 do gpio.analogWrite(pin, 6 + pin) end
+                while true do sleep(0.05) for pin = 7, 10 do gpio.analogWrite(pin, 6 + pin) end end
+                """);
+        var source = new VoltageSourceCoupling[1];
+        var start = new long[1];
+        helper.succeedWhen(() -> {
+            var c = s.circuit();
+            var vcc = c.pins[s.type().vccPin() - 1];
+            if (vcc.getNetwork() == null) {
+                powerUp(helper, s, 24f);
+                source[0] = (VoltageSourceCoupling) vcc.getNetwork().getNodes().stream()
+                        .filter(n -> n instanceof VoltageSourceCoupling).findFirst().orElseThrow();
+            }
+            helper.assertTrue(s.placed().get(SocketComponent.STATE) == SocketComponent.STATE_RUNNING, "chip not running");
+            for (int g = 7; g <= 10; g++) {
+                double v = s.v(s.type().pinOfGpio(g));
+                helper.assertTrue(Math.abs(v - (6 + g)) < 0.05, "GPIO" + g + " should be at " + (6 + g) + " V, is " + v);
+            }
+            if (start[0] == 0) start[0] = System.currentTimeMillis();
+            helper.assertTrue(System.currentTimeMillis() - start[0] > 1000, "watching for a while");
+            for (int g = 7; g <= 10; g++) {
+                helper.assertTrue(s.v(s.type().pinOfGpio(g)) > 1, "GPIO" + g + " dropped out (overcurrent trip?)");
+            }
+            double supplyCurrent = Math.abs(source[0].getCurrent());
+            CcPowerGridMcu.LOGGER.info("S16E with 4 DAC outputs draws {} A from VCC", supplyCurrent);
+            helper.assertTrue(supplyCurrent < 0.2, "chip draws " + supplyCurrent + " A from VCC with unloaded DAC outputs");
+        });
+    }
+
+    /**
+     * The real examples/crt_draw.lua on an S16E, driving two 40 ohm deflection coils (like the CRT's) from its
+     * X/Y/Common DAC pins. Every tick the beam must sit on one of the star's corners: never back at the centre
+     * (which is what an output tripping its overcurrent protection looks like).
+     */
+    @GameTest(template = "empty", timeoutTicks = 200_000)
+    public static void crtExampleDrawsCleanly(GameTestHelper helper) throws IOException {
+        var script = java.nio.file.Files.readString(java.nio.file.Path.of(System.getProperty("user.dir")).getParent()
+                .resolve("examples/crt_draw.lua"));
+        var s = build(helper, McuType.S16E, "shell.run(\"crt_draw.lua\", \"star\")");
+        var mount = (WritableMount) ((MicrocontrollerItem) s.chip().getItem()).createDataMount(s.chip(), helper.getLevel());
+        try (var ch = mount.openFile("crt_draw.lua", Set.of(StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING))) {
+            ch.write(ByteBuffer.wrap(script.getBytes(StandardCharsets.UTF_8)));
+        }
+        var t = s.type();
+        var samples = new java.util.ArrayList<double[]>();
+        helper.onEachTick(() -> {
+            var c = s.circuit();
+            if (c == null || c.pins[0].getNetwork() == null || s.placed().get(SocketComponent.STATE) != SocketComponent.STATE_RUNNING) return;
+            double vx = s.v(t.pinOfGpio(7)), vy = s.v(t.pinOfGpio(8)), vc = s.v(t.pinOfGpio(9));
+            if (vx == 0 && vy == 0 && vc == 0) return; // script not started yet
+            samples.add(new double[]{(vx - vc) / 40 / 0.5, (vy - vc) / 40 / 0.5});
+        });
+        helper.succeedWhen(() -> {
+            var c = s.circuit();
+            if (c.pins[0].getNetwork() == null) {
+                powerUp(helper, s, 24f);
+                var common = c.pins[t.pinOfGpio(9) - 1];
+                var network = c.pins[0].getNetwork();
+                network.addWire(new org.patryk3211.powergrid.electricity.sim.ElectricWire(40, c.pins[t.pinOfGpio(7) - 1], common));
+                network.addWire(new org.patryk3211.powergrid.electricity.sim.ElectricWire(40, c.pins[t.pinOfGpio(8) - 1], common));
+            }
+            helper.assertTrue(samples.size() > 150, "collecting beam positions: " + samples.size());
+            // Skip the first ticks while the script starts and the supply settles.
+            var steady = samples.subList(20, samples.size());
+            double minR = Double.MAX_VALUE, maxR = 0;
+            for (var p : steady) {
+                double r = Math.hypot(p[0], p[1]);
+                minR = Math.min(minR, r);
+                maxR = Math.max(maxR, r);
+            }
+            CcPowerGridMcu.LOGGER.info("CRT star: {} samples, beam radius {} .. {}", steady.size(), minR, maxR);
+            // Star corners are all at the same radius (~0.556 of the screen at 24 V on an S16E).
+            helper.assertTrue(minR > 0.5 && maxR < 0.6, "beam left the star's corners: radius " + minR + " .. " + maxR);
+        });
+    }
+
     /** The S16's DAC outputs the requested voltage. */
     @GameTest(template = "empty", timeoutTicks = 6000)
     public static void dacOutputsVoltage(GameTestHelper helper) throws IOException {
