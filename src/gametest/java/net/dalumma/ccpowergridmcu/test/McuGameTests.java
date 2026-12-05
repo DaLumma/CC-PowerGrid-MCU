@@ -507,11 +507,24 @@ public class McuGameTests {
             var manager = McuManager.get(helper.getLevel());
             var removed = manager.removeChip(s.placed(), (SocketComponent) s.placed().component);
             helper.assertTrue(!removed.isEmpty() && removed.is(ModItems.CHIPS.get(McuType.T8).get()), "did not get the chip back");
-            helper.assertTrue(removed.has(ModDataComponents.FLASH_ID.get()), "flash id lost");
+            helper.assertTrue(removed.has(dan200.computercraft.shared.ModRegistry.DataComponents.COMPUTER_ID.get()), "computer id lost");
             helper.assertTrue(!manager.hasChip(s.placed()), "socket still occupied");
             helper.assertTrue(s.placed().get(SocketComponent.STATE) == SocketComponent.STATE_EMPTY, "display state not reset");
             helper.succeed();
         });
+    }
+
+    /** A chip from 0.4.0 (ID in ccpowergridmcu:flash_id) keeps its ID, now in computercraft:computer_id. */
+    @SuppressWarnings("deprecation")
+    @GameTest(template = "empty", timeoutTicks = 20)
+    public static void legacyFlashIdIsMigrated(GameTestHelper helper) {
+        var chip = new ItemStack(ModItems.CHIPS.get(McuType.T8).get());
+        chip.set(ModDataComponents.LEGACY_FLASH_ID.get(), 42);
+        helper.assertTrue(Integer.valueOf(42).equals(MicrocontrollerItem.getComputerId(chip)), "id not migrated");
+        helper.assertTrue(!chip.has(ModDataComponents.LEGACY_FLASH_ID.get()), "legacy component not removed");
+        var id = chip.get(dan200.computercraft.shared.ModRegistry.DataComponents.COMPUTER_ID.get());
+        helper.assertTrue(id != null && id.id() == 42, "computercraft:computer_id not set");
+        helper.succeed();
     }
 
     /** Breaking the board drops the chip. */

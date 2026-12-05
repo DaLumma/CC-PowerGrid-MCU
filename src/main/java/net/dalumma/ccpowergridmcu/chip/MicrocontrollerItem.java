@@ -3,7 +3,9 @@ package net.dalumma.ccpowergridmcu.chip;
 import dan200.computercraft.api.ComputerCraftAPI;
 import dan200.computercraft.api.filesystem.Mount;
 import dan200.computercraft.api.media.IMedia;
+import dan200.computercraft.shared.ModRegistry;
 import dan200.computercraft.shared.peripheral.diskdrive.DiskDriveBlock;
+import dan200.computercraft.shared.util.NonNegativeId;
 import net.dalumma.ccpowergridmcu.registry.ModDataComponents;
 import net.dalumma.ccpowergridmcu.runtime.McuRuntime;
 import net.minecraft.ChatFormatting;
@@ -47,13 +49,30 @@ public class MicrocontrollerItem extends Item implements IMedia, IHaveElectricPr
         return stack.has(ModDataComponents.BURNT.get());
     }
 
-    /** Get the chip's flash ID (its computer ID), allocating a new one when needed. */
-    public static int getOrCreateFlashId(MinecraftServer server, ItemStack stack) {
-        var id = stack.get(ModDataComponents.FLASH_ID.get());
+    /** The chip's computer ID, or null if it has never been used. Stored in CC's own {@code computercraft:computer_id}. */
+    @Nullable
+    public static Integer getComputerId(ItemStack stack) {
+        migrateLegacyId(stack);
+        var id = stack.get(ModRegistry.DataComponents.COMPUTER_ID.get());
+        return id == null ? null : id.id();
+    }
+
+    /** Get the chip's computer ID (its flash is {@code computer/<id>}), allocating a new one when needed. */
+    public static int getOrCreateComputerId(MinecraftServer server, ItemStack stack) {
+        var id = getComputerId(stack);
         if (id != null) return id;
         int newId = ComputerCraftAPI.createUniqueNumberedSaveDir(server, FLASH_DIR);
-        stack.set(ModDataComponents.FLASH_ID.get(), newId);
+        stack.set(ModRegistry.DataComponents.COMPUTER_ID.get(), NonNegativeId.of(newId));
         return newId;
+    }
+
+    /** Chips made with 0.4.0 or earlier stored the ID in ccpowergridmcu:flash_id. */
+    @SuppressWarnings("deprecation")
+    private static void migrateLegacyId(ItemStack stack) {
+        var legacy = stack.remove(ModDataComponents.LEGACY_FLASH_ID.get());
+        if (legacy != null && !stack.has(ModRegistry.DataComponents.COMPUTER_ID.get())) {
+            stack.set(ModRegistry.DataComponents.COMPUTER_ID.get(), NonNegativeId.of(legacy));
+        }
     }
 
     @Nullable
@@ -82,7 +101,7 @@ public class MicrocontrollerItem extends Item implements IMedia, IHaveElectricPr
 
     @Override
     public @Nullable Mount createDataMount(ItemStack stack, ServerLevel level) {
-        int id = getOrCreateFlashId(level.getServer(), stack);
+        int id = getOrCreateComputerId(level.getServer(), stack);
         return ComputerCraftAPI.createSaveDirMount(level.getServer(), FLASH_DIR + "/" + id, type.flashSize);
     }
 
@@ -99,11 +118,7 @@ public class MicrocontrollerItem extends Item implements IMedia, IHaveElectricPr
         if (isBurnt(stack)) {
             tooltip.add(Component.translatable("item.ccpowergridmcu.mcu.burnt").withStyle(ChatFormatting.RED));
         }
-        // Same rule as ComputerCraft's computers: show the ID for unlabelled chips, or with advanced tooltips.
-        var id = stack.get(ModDataComponents.FLASH_ID.get());
-        if (id != null && (flag.isAdvanced() || !stack.has(DataComponents.CUSTOM_NAME))) {
-            tooltip.add(Component.translatable("gui.computercraft.tooltip.computer_id", id).withStyle(ChatFormatting.GRAY));
-        }
+        // The "Computer ID" line comes from ComputerCraft itself, since the chip carries its computer_id component.
     }
 
     // ---- Power Grid style stats (shown while holding Shift) ----

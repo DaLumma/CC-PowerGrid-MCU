@@ -14,8 +14,12 @@ import com.mojang.serialization.Codec;
 public final class ModDataComponents {
     public static final DeferredRegister.DataComponents REGISTER = DeferredRegister.createDataComponents(Registries.DATA_COMPONENT_TYPE, CcPowerGridMcu.MOD_ID);
 
-    /** ID of the chip's flash. The flash lives in {@code <world>/computercraft/computer/<id>}. */
-    public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> FLASH_ID = REGISTER.registerComponentType("flash_id",
+    /**
+     * Where 0.4.0 and earlier stored the chip's computer ID. Chips now use ComputerCraft's own
+     * {@code computercraft:computer_id}; this is only kept so old chips can be read and migrated.
+     */
+    @Deprecated
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> LEGACY_FLASH_ID = REGISTER.registerComponentType("flash_id",
             b -> b.persistent(ExtraCodecs.NON_NEGATIVE_INT).networkSynchronized(ByteBufCodecs.VAR_INT));
 
     /** Present when the chip was destroyed by over-voltage. */

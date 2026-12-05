@@ -81,7 +81,7 @@ public final class McuRuntime {
         this.gpio = new GpioState(type);
         this.overCurrentTicks = new int[type.gpioCount];
 
-        int id = MicrocontrollerItem.getOrCreateFlashId(level.getServer(), stack);
+        int id = MicrocontrollerItem.getOrCreateComputerId(level.getServer(), stack);
         var props = ServerComputer.properties(id, ComputerFamily.NORMAL)
                 .label(MicrocontrollerItem.getChipLabel(stack))
                 .storageCapacity(type.flashSize)

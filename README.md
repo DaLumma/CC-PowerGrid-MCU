@@ -276,7 +276,7 @@ Mod ID `ccpowergridmcu`, Java package `net.dalumma.ccpowergridmcu`. For example,
 
 ## Notes and limitations
 
-* Each chip runs a headless CraftOS computer, sharing the ID space with normal computers. Its flash is `<world>/computercraft/computer/<id>`, and the ID is stored on the item.
+* Each chip runs a headless CraftOS computer, sharing the ID space with normal computers. Its flash is `<world>/computercraft/computer/<id>`, and the ID is stored on the item in ComputerCraft's own `computercraft:computer_id` component, the same as on a computer. Chips from 0.4.0 used `ccpowergridmcu:flash_id`; they are converted automatically the first time they are used.
 * `mcuremote run` sets `shell.allow_startup` to false for that one boot, without saving it. A program that calls `settings.save()` during that boot saves the false value too.
 * The chip is stored by the mod, not in the board's schematic. Copying a schematic or a board never copies chips. A chip whose board is broken drops as an item.
 * The chip uses parts of CC: Tweaked that are not public API: its headless computer and its terminal (read by reflection). A future CC: Tweaked version may break it. It was built and tested against 1.120.0.
